@@ -116,3 +116,36 @@ Publicações em andamento têm lease de 300 segundos: outro processo não avan�
 | GET | `/batches/{batch_id}/export?format=csv` | Relatório CSV ou JSON |
 
 Exportações HTTP retornam `format`, `mimeType` e `content` no envelope JSON. CSV neutraliza prefixos de fórmulas de planilha. As consultas e exportações omitem bytes, origem da mídia, tokens de claim e chaves criptográficas. Isso é um fluxo local de envio, independente de campanhas pagas do WhatsApp Business.
+
+## Agendamento nativo do WhatsApp (zapo #359)
+
+`$client->nativeMessageSchedules()` cria uma publicação guardada pelo próprio WhatsApp. O agendador local acima continua disponível e independente. A criação e o cancelamento nativos exigem a sessão conectada e comandos fora dos callbacks; depois da aceitação, o worker PHP não precisa permanecer conectado para disparar a mensagem. A disponibilidade remota depende do WhatsApp e da conta.
+
+```php
+$native = $client->nativeMessageSchedules();
+$scheduled = $native->schedule('5511999999999', [
+    'type' => 'text',
+    'text' => 'Seu atendimento começa em uma hora.',
+], time() + 3600, 'atendimento-nativo-001');
+
+// Consultas não publicam nem repetem mensagens.
+$current = $native->get('atendimento-nativo-001');
+$page = $native->list(50, '', '5511999999999@s.whatsapp.net');
+$limits = $native::capabilities();
+// Para cancelar antes de sendAt:
+// $canceled = $native->cancel('atendimento-nativo-001');
+```
+
+Texto, imagem e vídeo (inclusive vídeo GIF preparado) são os formatos elegíveis, para contatos PN/LID e grupos. `sendAt` usa segundos Unix, com 10 minutos a 14 dias de antecedência na criação. Há proteção local de 30 pendentes por chat, 1.000 por sessão e 32 MiB por mídia. A cota local só conhece os itens criados neste armazenamento; o WhatsApp pode recusar por disponibilidade/cota externa, inclusive com código 419. Canais, broadcasts/status, bots, edições, visualização única e outros tipos são recusados antes de upload. Mídia usa a mesma propriedade `media` do agendador local; a API HTTP recebe `url` HTTPS pública ou `base64` canônico.
+
+O registro reserva `messageId` e `revealKeyId` antes de upload/cifra/envio. O conteúdo interno e seu `messageSecret` são cifrados em AES-256-GCM, depois passam pelo Signal existente. A chave de revelação vai no nó de agendamento do protocolo e na caixa de saída privada; não é retornada pela API nem pelo evento. A consulta retorna tipo e IDs, sem texto, fonte ou bytes de mídia. Mantenha banco, credenciais e outbox privados no backup da sessão.
+
+Veja também `examples/native-schedule.php`, para uma sessão pareada sem outro worker ativo; para o servidor em execução, use as rotas HTTP.
+
+`scheduled` significa aceite do agendamento pelo servidor. Por precaução, recibos anteriores ao horário agendado não promovem o estado de entrega/leitura e carregam `beforeScheduledTime=true` no evento. A passagem de `sendAt` não inventa entrega; somente recibos observados produzem `delivered`, `read` ou `played`. `canceled` representa o aceite do cancelamento, sujeito à corrida com uma entrega já observada. Estados intermediários são `publishing` e `canceling`; recusas/preparação falha produzem `failed` ou `cancel_failed`. `unknown` e `cancel_unknown` preservam o ID quando falta confirmação. Após um crash durante a tentativa, a ausência de confirmação também permanece incerta.
+
+Repetir `schedule` com o mesmo ID e entrada retorna o registro atual; outra entrada com esse ID gera `MessageScheduleConflict`. Repetir `cancel` retorna a tentativa existente. Não há reenvio automático nem replay via `retryMessage` de uma criação/cancelamento incerto ou recusado. Consultas reconciliam confirmações tardias da outbox. Solicitações autenticadas de recuperação de um dispositivo mantêm o envelope cifrado e retiram o nó que registraria outro agendamento. Para modificar uma publicação nativa, confirme o cancelamento e crie outro ID; não há edição/reschedule nativo nesta interface.
+
+O evento `native_message_schedule` registra o resultado da tentativa de criação/cancelamento, sem confundir aceite com entrega. Recibos seguem o fluxo de mensagens existente. O ledger lista somente os agendamentos desta sessão; não importa agendas criadas no celular ou em outros dispositivos. Não foram adicionadas ferramentas MCP.
+
+A adaptação foi validada por testes locais de AES-GCM, Signal individual/grupo, envio de mídia, cancelamento, recuperação de dispositivo, persistência, limites, isolamento, rejeição e timeout. A lib/API PHP ainda precisa de homologação de entrega no horário em uma conta real; os testes locais não comprovam esse comportamento remoto.

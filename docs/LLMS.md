@@ -1,5 +1,7 @@
 # MVO Whats PHP para LLMs e agentes
 
+
+Agendamento nativo: `WaClient::nativeMessageSchedules()` oferece `schedule/get/list/cancel` para texto, imagem e vídeo em contatos/grupos, como opção separada do `messageSchedules()` local. Criação entre 10 minutos e 14 dias, até 30 pendentes/chat; chave de revelação privada. IDs são salvos antes do envio; `scheduled` é aceite, `unknown`/`cancel_unknown` nunca autorizam replay automático. Cancelamento precisa de confirmação e compete com entrega. Validação PHP local; homologação remota pendente. Veja `docs/AGENDAMENTOS.md`.
 Este guia descreve o SDK público PHP e o servidor MCP distribuído neste repositório. Use [llms.txt](../llms.txt) como índice e [llms-full.txt](../llms-full.txt) como contexto consolidado para um modelo que não consiga abrir os demais arquivos.
 
 ## Escolha a biblioteca

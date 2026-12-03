@@ -46,7 +46,7 @@ Fachadas e uploads pertencem à conexão de origem; após reconectar, obtenha os
 - [Histórico](https://github.com/mmhospedagem/mvo-whats-php/blob/main/docs/HISTORICO.md): importação assíncrona, consultas locais e history.sink incremental com commit/abort, controle de fluxo e persistência externa opcional.
 - [Exemplo de history.sink](https://github.com/mmhospedagem/mvo-whats-php/blob/main/examples/history-sink.php): staging SQLite privado, confirmação idempotente e retomada; configurar historySink/historyPersist antes de conectar, sem reentrar no SDK pelos callbacks.
 - [App-state](https://github.com/mmhospedagem/mvo-whats-php/blob/main/docs/APPSTATE.md): sincronização autenticada de conversas e configurações.
-- [Agendamentos](https://github.com/mmhospedagem/mvo-whats-php/blob/main/docs/AGENDAMENTOS.md): publicação local persistente.
+- [Agendamentos](https://github.com/mmhospedagem/mvo-whats-php/blob/main/docs/AGENDAMENTOS.md): publicação local persistente e agendamento nativo com cancelamento (validação PHP local).
 
 - [Chamadas e mídia](https://github.com/mmhospedagem/mvo-whats-php/blob/main/docs/VOIP.md): perfil MLow obrigatório no engine automático, transporte pronto distinto de mídia recebida, pacing e limites da validação real de PCM.
 

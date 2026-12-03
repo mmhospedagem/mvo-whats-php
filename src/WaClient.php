@@ -564,6 +564,20 @@ final class WaClient
             }finally{[$this->scheduledPublishing,$this->scheduledMessageId,$this->scheduledPublicationWriteStarted]=$previous;}
         },fn():int=>(int)floor(($this->wallClock)()),function():void{($this->channelScheduleGuard)?->__invoke();});
     }
+    /** Schedule/cancel on WhatsApp itself; requires a connected session for authoring. */
+    public function nativeMessageSchedules():\MVO\Service\NativeMessageScheduler
+    {
+        $messages=$this->message();
+        return $messages->nativeSchedules(function()use($messages):void{
+            if(!$this->isConnected()||$this->message()!==$messages)throw new \LogicException('Native scheduling requires the current connected session');
+            ($this->channelScheduleGuard)?->__invoke();
+        },execute:function(\Closure $operation,string $id):array{
+            $previous=[$this->scheduledPublishing,$this->scheduledMessageId,$this->scheduledPublicationWriteStarted];
+            $this->scheduledPublishing=true;$this->scheduledMessageId=$id;$this->scheduledPublicationWriteStarted=false;
+            try{$this->assertScheduledAuthorization();return $operation();}
+            finally{[$this->scheduledPublishing,$this->scheduledMessageId,$this->scheduledPublicationWriteStarted]=$previous;}
+        });
+    }
     public function historyFeatures():\MVO\Service\HistoryFeaturesService
     {
         return $this->historyFeaturesService??=new \MVO\Service\HistoryFeaturesService($this->stateStore??throw new \LogicException('Wait for authenticated login before querying history features'),$this->history(),fn():array=>$this->credentials,fn(string $to,array $protocol,array $options):array=>$this->message()->publishProtocolMessage($to,$protocol,$options),fn():int=>(int)floor(($this->wallClock)()*1000));

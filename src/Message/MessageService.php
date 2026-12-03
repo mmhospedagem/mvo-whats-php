@@ -525,6 +525,27 @@ final class MessageService
         return $this->operation(fn():array => $this->sendMessageInternal($to,$content));
     }
 
+    /** Native schedules are kept by WhatsApp; the ledger is private to this authenticated session. */
+    public function nativeSchedules(?\Closure $guard=null,?\Closure $clock=null,?\Closure $execute=null):\MVO\Service\NativeMessageScheduler
+    {
+        $execute??=static fn(\Closure $operation,string $id):array=>$operation();
+        return new \MVO\Service\NativeMessageScheduler($this->store,
+            fn(string $to,array $content,array $options):array=>$execute(fn():array=>$this->operation(fn():array=>$this->sendMessageInternal($to,[...$content,'messageId'=>$options['messageId']],null,$options)),$options['messageId']),
+            function(string $to,array $options)use($execute):array{
+                return $execute(fn():array=>$this->operation(function()use($to,$options):array{
+                    $original=$this->outbox($options['targetId']);$schedule=$original['metadata']['nativeSchedule']??null;
+                    if($original===null||$original['metadata']['to']!==$to||($schedule['revealKeyId']??null)!==$options['revealKeyId']||($schedule['action']??null)!=='create')throw new \LogicException('Native cancellation requires this session\'s exact original schedule');
+                    $key=['id'=>$options['targetId'],'remoteJid'=>$to,'fromMe'=>true];
+                    return $this->sendMessageInternal($to,['type'=>'raw','message'=>['protocolMessage'=>['type'=>'MESSAGE_UNSCHEDULE','key'=>$key]],'messageId'=>$options['messageId']],null,[...$options,'action'=>'cancel']);
+                }),$options['messageId']);
+            },fn(string $id):?array=>$this->getMessageStatus($id),
+            function(string $to):string{return $this->operation(function()use($to):string{
+                $recipient=Jid::recipient($this->resolveInputRecipient($to))->canonical();$credentials=($this->getCredentials)();
+                if(($credentials['registered']??false)!==true)throw new \LogicException('Pair the account before scheduling messages');
+                return $recipient->server==='g.us'?$recipient->bare():$this->resolveRecipient($recipient,$credentials)['to'];
+            });},$guard,$clock,fn(array $record)=>($this->emit)('native_message_schedule',$record));
+    }
+
     /**
      *
      * @param list<array<string,mixed>> $cards
@@ -848,10 +869,14 @@ final class MessageService
      *
      * @param string|array<string,mixed> $content
      *
-     * @param array{group:string,sender:string,mode:'pn'|'lid',devices:list<string>,fingerprint:string,subject?:string}|null $preparedGroupPlan */
-    private function sendMessageInternal(string $to, string|array $content,?array $preparedGroupPlan=null): array
+     * @param array{group:string,sender:string,mode:'pn'|'lid',devices:list<string>,fingerprint:string,subject?:string}|null $preparedGroupPlan
+     * @param array<string,mixed>|null $nativeSchedule */
+    private function sendMessageInternal(string $to, string|array $content,?array $preparedGroupPlan=null,?array $nativeSchedule=null): array
     {
         $to=$this->resolveInputRecipient($to);
+        if($nativeSchedule!==null&&($nativeSchedule['action']??'create')==='create'){
+            $checked=$content;unset($checked['messageId']);NativeScheduledContent::validate($to,$checked,$nativeSchedule['sendAt'],time(),61);
+        }
         $recipient = Jid::recipient($to)->canonical();
         if (!in_array($recipient->server, ['s.whatsapp.net','lid','g.us','bot'], true) || $recipient->device !== 0) {
             throw new \InvalidArgumentException('Sending supports direct user chats, groups and bots');
@@ -872,7 +897,15 @@ final class MessageService
         $content = $this->hydratePartialQuote($content,$to,$credentials);
         $content = $this->prepareContent($content);
         $author = $groupPlan['sender'] ?? ($recipient->server === 'lid' ? ($credentials['meLid'] ?? $credentials['meJid']) : $credentials['meJid']);
+        if(($nativeSchedule['action']??null)==='cancel'){
+            $content['message']['protocolMessage']['key']['remoteJid']=$to;
+            if($recipient->server==='g.us')$content['message']['protocolMessage']['key']['participant']=ContentBuilder::bare($author);
+        }
         $built = ContentBuilder::build($content,$to,['outgoingId'=>$id,'meJid'=>$author,'meLid'=>$credentials['meLid'] ?? null,'nowMs'=>(int)floor(microtime(true)*1000),'scheduledCallCancellationAuthorized'=>$scheduledCallAuthorized,'senderIsPrimary'=>($credentials['role']??null)==='primary']);
+        if($nativeSchedule!==null&&($nativeSchedule['action']??'create')==='create'&&$nativeSchedule['sendAt']<=time()+60)throw new \InvalidArgumentException('Scheduled publication is too close after preparation');
+        if($nativeSchedule!==null)$built=($nativeSchedule['action']??'create')==='cancel'
+            ?NativeScheduledContent::cancellation($built,$nativeSchedule['revealKeyId'])
+            :NativeScheduledContent::seal($built,$nativeSchedule['revealKeyId'],$nativeSchedule['sendAt']);
         $bot=BotTransport::invokedBot($built['proto']);
         if (($recipient->server==='bot' || $bot!==null) && !isset($built['secrets']['messageSecret'])) {
             $proto=$built['proto']; $proto['messageContextInfo']=[...($proto['messageContextInfo'] ?? []),'messageSecret'=>random_bytes(32)];
@@ -881,6 +914,7 @@ final class MessageService
         if ($bot!==null && $recipient->server==='g.us') $this->ensureSessions([$bot]);
         $message = $built['bytes'];
         $metadata = ['id'=>$id,'to'=>$to,'status'=>'pending','timestamp'=>time(),'type'=>$built['attrs']['type'] ?? 'text'];
+        if($nativeSchedule!==null)$metadata['nativeSchedule']=array_intersect_key(['action'=>'create',...$nativeSchedule],array_flip(['action','revealKeyId','sendAt','targetId']));
         if ($recipient->server === 'g.us') {
             $plan = $groupPlan;
             $node = $this->store->transaction(function() use($to,$id,$message,$built,$metadata,$plan):BinaryNode {
@@ -1201,6 +1235,7 @@ final class MessageService
             $this->projectAcknowledgedOutgoing($record['metadata']);
             return $record['metadata'];
         }
+        if(isset($record['metadata']['nativeSchedule']))throw new \LogicException('Native schedules and cancellations must not be replayed after an uncertain or rejected write');
         $bytes = base64_decode($record['node'], true);
         if ($bytes === false) throw new \UnexpectedValueException('Invalid persisted message');
         return $this->submit((new BinaryCodec())->decode($bytes), $record['metadata']);
@@ -1364,6 +1399,7 @@ final class MessageService
     private function handleNodeInternal(BinaryNode $node): bool
     {
         if ($this->receipts->handleAck($node)) return true;
+        if($this->handleLateNativeScheduleAck($node))return true;
         if ($node->tag === 'notification') {
             $this->privacyTokens->handleNode($node);$this->passiveTasks->handleNode($node);
             if ($this->mediaRetry->handleNotification($node)) { $this->ack($node,'notification'); return true; }
@@ -1382,8 +1418,10 @@ final class MessageService
             foreach (array_unique(array_filter($ids)) as $id) {
                 $this->recordSyncedStatusReadReceipt($id,$node);
                 $this->persistReceiptStatus($id,$node,$type);
+                $schedule=$this->outbox($id)['metadata']['nativeSchedule']??null;
                 ($this->emit)('message_receipt', ['id'=>$id,'from'=>$node->attrs['from'] ?? '', 'type'=>$type,
-                    'participant'=>$node->attrs['participant'] ?? null,'timestamp'=>$node->attrs['t'] ?? null]);
+                    'participant'=>$node->attrs['participant'] ?? null,'timestamp'=>$node->attrs['t'] ?? null]+
+                    ($schedule===null?[]:['nativeSchedule'=>$schedule,'beforeScheduledTime'=>($schedule['action']??null)==='create'&&self::beforeNativeRelease($schedule,$node)]));
             }
             if (in_array($type,['retry','enc_rekey_retry'],true)) $this->queueRecipientRetry($node);
             return true;
@@ -1407,6 +1445,8 @@ final class MessageService
         if ($this->isOwn($requester,$credentials)) return;
         $rank=['pending'=>0,'unknown'=>0,'server_ack'=>1,'delivered'=>2,'read'=>3,'played'=>4];
         $metadata=$record['metadata'];
+        // A receipt for a sealed capsule before release must not claim visible delivery/read.
+        if(($metadata['nativeSchedule']['action']??null)==='create'&&self::beforeNativeRelease($metadata['nativeSchedule'],$node))return;
         $metadata['receipts'] ??= [];
         $current=$metadata['receipts'][$requester]['status'] ?? 'pending';
         if ($rank[$status]>($rank[$current] ?? 0)) $metadata['receipts'][$requester]=['status'=>$status,'timestamp'=>$node->attrs['t'] ?? (string)time()];
@@ -1416,6 +1456,28 @@ final class MessageService
             ($this->emit)('status',['action'=>'view','id'=>$id,'author'=>ContentBuilder::bare($record['author']),
                 'viewer'=>Jid::parse($requester)->canonical()->bare(),'timestamp'=>$metadata['receipts'][$requester]['timestamp'],'source'=>'authenticated_receipt']);
         }
+    }
+
+    /** Uncorrelated ACKs can arrive after query() timed out. Only update an exact native outbox ID. */
+    private function handleLateNativeScheduleAck(BinaryNode $node):bool
+    {
+        if($node->tag!=='ack'||($node->attrs['class']??null)!=='message')return false;
+        $record=$this->outbox($node->attrs['id']??'');if(!isset($record['metadata']['nativeSchedule']))return false;
+        $metadata=$record['metadata'];if(in_array($metadata['status'],['server_ack','delivered','read','played','rejected'],true))return true;
+        $refused=isset($node->attrs['error'])||($node->attrs['type']??null)==='error'||$node->child('error')!==null;
+        $metadata['status']=$refused?'rejected':'server_ack';
+        if($refused){$code=$node->child('error')?->attrs['code']??$node->attrs['error']??'';$metadata['serverCode']=preg_match('/^[0-9]{1,5}$/D',$code)===1?$code:null;}
+        else{$metadata['acknowledgedAt']=time();unset($metadata['serverCode']);}
+        $this->updateOutbox($metadata);
+        if(!$refused){$this->groups->acknowledge($metadata['id']);$this->projectAcknowledgedOutgoing($metadata);}
+        ($this->emit)($refused?'message_error':'message_ack',$metadata);return true;
+    }
+
+    /** @param array<string,mixed> $schedule */
+    private static function beforeNativeRelease(array $schedule,BinaryNode $node):bool
+    {
+        $at=$schedule['sendAt']??0;$receiptAt=isset($node->attrs['t'])&&ctype_digit($node->attrs['t'])?(int)$node->attrs['t']:time();
+        return time()<$at||$receiptAt<$at;
     }
 
     /** A paired device's synchronized private read marks our local view, never a remote viewer. */
@@ -1511,6 +1573,7 @@ final class MessageService
                             $this->groups->forgetDistribution($to,$record['author'],$job['requester']);
                         }
                         $encAttrs=['v'=>'2','type'=>$encrypted['type'],'count'=>(string)$job['count']];
+                        if(isset($record['metadata']['nativeSchedule']))$encAttrs['decrypt-fail']='hide';
                         foreach (self::children($original,'enc') as $enc) if (isset($enc->attrs['mediatype'])) $encAttrs['mediatype']=$enc->attrs['mediatype'];
                         foreach (self::children($original->child('participants'),'to') as $participant) {
                             $mediaType=$participant->child('enc')?->attrs['mediatype'] ?? null;
@@ -1518,7 +1581,8 @@ final class MessageService
                         }
                         $children=[new BinaryNode('enc',$encAttrs,$encrypted['ciphertext'])];
                         if ($encrypted['type']==='pkmsg' && self::needsDeviceIdentity($credentials)) $children[]=new BinaryNode('device-identity',[],self::deviceIdentity($credentials));
-                        foreach (is_array($original->content) ? $original->content : [] as $child) if (!in_array($child->tag,['participants','enc','device-identity'],true)) $children[]=$child;
+                        foreach (is_array($original->content) ? $original->content : [] as $child) if (!in_array($child->tag,['participants','enc','device-identity'],true)
+                            &&!($child->tag==='meta'&&($child->attrs['type']??null)==='scheduled_message')) $children[]=$child;
                         $prepared=new BinaryNode('message',$attrs,$children);
                         $updated=[...$job,'prepared'=>(new BinaryCodec())->encode($prepared)];
                         $this->store->set('recipient-retry-pending',(string)$key,BinaryData::encode($updated));
