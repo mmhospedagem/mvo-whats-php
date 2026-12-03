@@ -65,6 +65,10 @@ Conflitos de identidade Signal em retries emitem `message_error` com `reason=rec
 
 Os registros bloqueados são removidos por uma varredura local limitada (até 16 por minuto de loop) quando a outbox deixa de existir ou quando o timestamp original da mensagem ultrapassa sete dias. A limpeza não aprova identidades, não retoma envios e não remove ratchets, outbox ou outros pedidos pendentes.
 
+## Atualizações cifradas de mensagens próprias
+
+Em conversas individuais, atualizações cifradas de mensagens próprias podem recuperar registros antigos/importados com autor incorreto usando o PN/LID das credenciais. As tentativas existentes vêm primeiro; as alternativas próprias exigem `fromMe` no papel correspondente e autenticação AES-GCM. Não há reescrita de autoria/segredo nem mudança da política de grupos/broadcasts. `AddonCrypto::decryptWithSenderFallback()` aceita pares adicionais no oitavo argumento opcional. Nós `<status>` só recebem ACK quando `id` e `from` estão presentes e não vazios; os handlers continuam recebendo nós sem esses identificadores.
+
 ## Mensagens indisponíveis
 
 `message_unavailable` informa placeholders sem conteúdo cifrado. `kind` classifica `bot`, `hosted`, `view_once`, `sender_drop` ou `other`, nessa prioridade para bot/hosted antes do tipo. `sender_drop` e o subtipo `acp_unavailable_fanout` indicam conteúdo de conversa restrita ao celular principal. `type="hosted"` sozinho é `other`. O evento inclui chave, conversa, remetente e horário de roteamento. A confirmação é ACK, inclusive em grupos. Nesta revisão PHP, `resendRequested=false` para todos os tipos.

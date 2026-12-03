@@ -164,6 +164,9 @@ Outros eventos: `auth_qr_expired`, `auth_code_expired`, `auth_code_refresh`, `er
 
 O transporte confirma nós `<status>` recebidos diretamente do servidor com
 `ack class="status"`, preservando o ID, o remetente e os atributos de roteamento.
+O ACK exige `id` e `from` presentes e não vazios; se faltar um deles, o nó segue
+para os handlers sem criar identificador ou destino de confirmação. Um ID `"0"`
+continua sendo um identificador não vazio e é preservado literalmente.
 Essa confirmação não marca uma publicação como visualizada nem cria um evento
 de mensagem a partir de conteúdo ainda não decodificado. O caminho de mensagens
 de Status em `status@broadcast` continua independente.

@@ -4,6 +4,8 @@ As versões da biblioteca seguem versionamento semântico. Mudanças no protocol
 
 ## Em desenvolvimento — WhatsApp
 
+- Adaptação parcial dos PRs Zapo #357/#358: edições/votos de mensagens próprias em conversas individuais podem recuperar autoria incorreta de registros antigos/importados usando PN/LID das credenciais, após os pares originais e com AES-GCM obrigatório. Metadados persistidos e a política de grupos/broadcasts ficam preservados. ACK de `<status>` exige `id` e `from` não vazios. Validação por testes locais de Signal e transporte.
+
 - Compatibilidade com Zapo `d0590fc` (#353): figurinhas Lottie/com áudio mantêm `mediatype=sticker`, inclusive em envelopes vazios. Contexto interno preserva citações e temporizadores sem modificar referências PHP do chamador. Regressões locais cobrem envelopes, mídia, Signal individual e grupos; reprodução no aplicativo não homologada.
 
 - Adaptador experimental `businessAgent()` para 39 documentos nativos por sessão QR, com allowlist, guard e projeção de resposta; token/cooldown compartilhados com formulários. Autenticação e dez consultas validadas em uma conta; inclui controle global V2, seis subconjuntos de entrada tipados e confirmação de reengajamento por valores aplicados. Não cobre todo o produto Meta Business Agent.

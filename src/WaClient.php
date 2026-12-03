@@ -1397,9 +1397,12 @@ final class WaClient
         if ($generation!==$this->connectionGeneration) return;
         if($node->tag==='status') {
             // Protocol acknowledgement precedes application handlers; this does not decode or mark a Status viewed.
-            $attrs=['class'=>'status','id'=>$node->attrs['id'] ?? '', 'to'=>$node->attrs['from'] ?? 's.whatsapp.net'];
-            foreach(['type','participant','recipient']as$key)if(isset($node->attrs[$key]))$attrs[$key]=$node->attrs[$key];
-            $this->sendNode(new BinaryNode('ack',$attrs));
+            $id=$node->attrs['id']??null;$from=$node->attrs['from']??null;
+            if(is_string($id)&&$id!==''&&is_string($from)&&$from!==''){
+                $attrs=['class'=>'status','id'=>$id,'to'=>$from];
+                foreach(['type','participant','recipient']as$key)if(isset($node->attrs[$key]))$attrs[$key]=$node->attrs[$key];
+                $this->sendNode(new BinaryNode('ack',$attrs));
+            }
             if($generation!==$this->connectionGeneration)return;
         }
         // Own-device peer traffic contains protocol keys/history and cannot be ignored.

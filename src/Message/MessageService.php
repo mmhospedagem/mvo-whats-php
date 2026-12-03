@@ -1847,9 +1847,29 @@ final class MessageService
             $event['encrypted'] = true;
             if ($parent !== null) {
                 try {
+                    $parents=$this->identityCandidates($parent['author'],$credentials);
+                    $senders=$this->identityCandidates($sender->bare(),$credentials);$additionalPairs=[];
+                    $parentIsOurs=($addon['key']['fromMe']??false)===true;
+                    if(in_array(Jid::parse($chat)->server,['s.whatsapp.net','lid'],true)&&($parentIsOurs||$fromMe)){
+                        // Legacy records may name the peer as author of our own message.
+                        // Keep every existing pair first; only confirmed own-device traffic
+                        // or an own-parent key can add this account's credential identities.
+                        $own=[];
+                        foreach(['meLid','meJid']as$field){
+                            if(!is_string($credentials[$field]??null))continue;
+                            try{$candidate=Jid::parse($credentials[$field])->canonical();}catch(\InvalidArgumentException){continue;}
+                            if(in_array($candidate->server,['s.whatsapp.net','lid'],true))$own[]=$candidate->bare();
+                        }
+                        $extraParents=$parentIsOurs?[...$own,...$parents]:$parents;
+                        $extraSenders=$fromMe?[...$own,...$senders]:$senders;
+                        $additionalPairs=AddonCrypto::senderPairs($extraParents,$extraSenders);
+                        // A parent can use our PN while the peer uses its LID (or vice versa).
+                        foreach($extraParents as$author)foreach($extraSenders as$modificationSender){
+                            if(($parentIsOurs&&in_array($author,$own,true))||($fromMe&&in_array($modificationSender,$own,true)))$additionalPairs[]=[$author,$modificationSender];
+                        }
+                    }
                     $plaintext = AddonCrypto::decryptWithSenderFallback($parent['secret'],$addon['key']['id'],
-                        $this->identityCandidates($parent['author'],$credentials),$this->identityCandidates($sender->bare(),$credentials),
-                        $addon['modificationType'],$addon['encPayload'],$addon['encIv']);
+                        $parents,$senders,$addon['modificationType'],$addon['encPayload'],$addon['encIv'],$additionalPairs);
                     $event['data'] = AddonCrypto::decodePlaintext($addon['kind'],$plaintext);
                     $event['encrypted'] = false;
                     $event['type'] = $addon['kind'];

@@ -114,6 +114,22 @@ final class GroupMessageServiceTest extends TestCase
         $this->signals[$jid] = new SignalProtocol($this->stores[$jid], $this->credentials[$jid]);
     }
 
+    public function testOwnAuthorRecoveryDoesNotChangeTheExistingGroupAddonPolicy():void
+    {
+        $secret=str_repeat('s',32);$author=Jid::parse(self::BOB)->bare();$sender=Jid::parse(self::ALICE)->bare();
+        $key=hash('sha256',self::GROUP."\0PARENT");$stored=['author'=>$sender,'secret'=>$secret];
+        $this->stores[self::BOB]->set('message-secrets',$key,\MVO\Protocol\BinaryData::encode($stored));
+        $target=['id'=>'PARENT','remoteJid'=>self::GROUP,'fromMe'=>true];
+        $plain=\MVO\Protocol\SchemaCodec::encode('Message.PollVoteMessage',['selectedOptions'=>[hash('sha256','A',true)]]);
+        $vote=\MVO\Message\AddonCrypto::encrypt($secret,'PARENT',$author,$sender,'Poll Vote',$plain);
+        $alice=$this->service(self::ALICE);$bob=$this->service(self::BOB);
+        $alice->sendMessage(self::GROUP,['type'=>'raw','message'=>['pollUpdateMessage'=>['pollCreationMessageKey'=>$target,'vote'=>$vote]]]);
+        self::assertTrue($bob->handleNode(self::incoming($this->messages[self::ALICE][0],self::ALICE,self::BOB)));
+        $event=$this->events[self::BOB][0][1];
+        self::assertTrue($event['encrypted']);self::assertSame('addon_authentication_failed',$event['decryptError']);
+        self::assertSame($stored,\MVO\Protocol\BinaryData::decode($this->stores[self::BOB]->get('message-secrets',$key)));
+    }
+
     public function testServiceGroupSendIncomingDedupAndRestartPersistAcknowledgedDistribution(): void
     {
         $alice = $this->service(self::ALICE); $bob = $this->service(self::BOB);

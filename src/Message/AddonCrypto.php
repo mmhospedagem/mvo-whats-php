@@ -47,10 +47,17 @@ final class AddonCrypto
      * Every attempted identity must authenticate the same AES-GCM ciphertext.
      * @param list<string> $parentCandidates
      * @param list<string> $senderCandidates
+     * @param list<array{string,string}> $additionalSenderPairs Extra authenticated-identity candidates, appended after the existing pairs.
      */
-    public static function decryptWithSenderFallback(string $secret, string $parentId, array $parentCandidates, array $senderCandidates, string $type, string $ciphertext, string $iv): string
+    public static function decryptWithSenderFallback(string $secret, string $parentId, array $parentCandidates, array $senderCandidates, string $type, string $ciphertext, string $iv, array $additionalSenderPairs = []): string
     {
         $pairs = self::senderPairs($parentCandidates,$senderCandidates);
+        foreach($additionalSenderPairs as$pair){
+            if(!is_array($pair)||!array_is_list($pair)||count($pair)!==2||!is_string($pair[0])||!is_string($pair[1]))throw new \InvalidArgumentException('Addon sender pairs require an author and sender JID');
+            foreach(self::senderPairs([$pair[0]],[$pair[1]])as$normalized){
+                if(!in_array($normalized,$pairs,true))$pairs[]=$normalized;
+            }
+        }
         if ($pairs === []) throw new \InvalidArgumentException('Addon sender candidates cannot be empty');
         $last = null;
         foreach ($pairs as [$author,$sender]) {

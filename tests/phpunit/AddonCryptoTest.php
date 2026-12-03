@@ -49,6 +49,33 @@ final class AddonCryptoTest extends TestCase
         AddonCrypto::encrypt('short','PARENT','a@lid','b@lid','Poll Vote','payload');
     }
 
+    public function testAdditionalSenderPairsKeepStoredPairsAndCanAuthenticateMixedPnLidIdentities():void
+    {
+        $secret=str_repeat('s',32);$parents=['peer@lid'];$senders=['sender@lid'];
+        $extra=[['own:4@s.whatsapp.net','sender:2@lid'],['own@s.whatsapp.net','sender@lid']];
+        foreach([['peer@lid','sender@lid'],['own@s.whatsapp.net','sender@lid']]as[$author,$sender]){
+            $cipher=AddonCrypto::encrypt($secret,'PARENT',$author,$sender,'Poll Vote','payload');
+            self::assertSame('payload',AddonCrypto::decryptWithSenderFallback($secret,'PARENT',$parents,$senders,'Poll Vote',$cipher['encPayload'],$cipher['encIv'],$extra));
+        }
+    }
+    public function testAdditionalCandidatesCannotBypassASecretMismatch():void
+    {
+        $cipher=AddonCrypto::encrypt(str_repeat('s',32),'PARENT','own@lid','sender@lid','Poll Vote','payload');
+        $this->expectException(\UnexpectedValueException::class);
+        AddonCrypto::decryptWithSenderFallback(str_repeat('x',32),'PARENT',['peer@lid'],['sender@lid'],'Poll Vote',$cipher['encPayload'],$cipher['encIv'],[['own@lid','sender@lid']]);
+    }
+    public function testAdditionalCandidatesStillExcludeGroupAuthors():void
+    {
+        $secret=str_repeat('s',32);$cipher=AddonCrypto::encrypt($secret,'PARENT','123@g.us','sender@lid','Poll Vote','payload');
+        $this->expectException(\UnexpectedValueException::class);
+        AddonCrypto::decryptWithSenderFallback($secret,'PARENT',['peer@lid'],['sender@lid'],'Poll Vote',$cipher['encPayload'],$cipher['encIv'],[['123@g.us','sender@lid']]);
+    }
+    public function testMalformedAdditionalPairsAreRejectedExplicitly():void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        AddonCrypto::decryptWithSenderFallback(str_repeat('s',32),'PARENT',['peer@lid'],['sender@lid'],'Poll Vote',str_repeat('c',16),str_repeat('i',12),[['incomplete@lid']]);
+    }
+
     public function testSenderFallbackAuthenticatesLidOrPhoneIdentityAndExcludesChatJids(): void
     {
         $secret = str_repeat('s',32);

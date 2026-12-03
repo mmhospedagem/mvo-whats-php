@@ -81,6 +81,29 @@ final class WaClientStatusAckTest extends TestCase
         self::assertSame(1,$handled);self::assertSame(['class'=>'status','id'=>'CUSTOM-STATUS','to'=>'123@newsletter'],$session->sent[0]->attrs);
     }
 
+    public static function missingStatusIdentifiers():iterable
+    {
+        yield 'missing ID'=>[['from'=>'status@broadcast']];
+        yield 'empty ID'=>[['id'=>'','from'=>'status@broadcast']];
+        yield 'missing origin'=>[['id'=>'STATUS']];
+        yield 'empty origin'=>[['id'=>'STATUS','from'=>'']];
+        yield 'missing both'=>[[]];
+    }
+    #[DataProvider('missingStatusIdentifiers')]
+    public function testMalformedStatusNeverWritesAnInventedAckAndRemainsAvailableToHandlers(array $attrs):void
+    {
+        $session=new StatusAckNodeSession();$client=$this->client(fn()=>$session);$client->connect();$this->login($client,$session);$session->sent=[];$handled=0;
+        $client->registerIncomingHandler(static function(BinaryNode $node)use(&$handled):bool{if($node->tag==='status')++$handled;return false;});
+        $session->incoming[]=new BinaryNode('status',$attrs);$client->poll(0);
+        self::assertSame([],$session->sent);self::assertSame(1,$handled);self::assertTrue($client->isConnected());
+    }
+    public function testStatusIdZeroIsPreservedAsAnOpaqueNonEmptyIdentifier():void
+    {
+        $session=new StatusAckNodeSession();$client=$this->client(fn()=>$session);$client->connect();$this->login($client,$session);$session->sent=[];
+        $session->incoming[]=new BinaryNode('status',['id'=>'0','from'=>'status@broadcast']);$client->poll(0);
+        self::assertCount(1,$session->sent);self::assertSame(['class'=>'status','id'=>'0','to'=>'status@broadcast'],$session->sent[0]->attrs);
+    }
+
     public function testRawNodeCallbackStopPreventsAnyWriteAfterStop():void
     {
         $session=new StatusAckNodeSession();$client=$this->client(fn()=>$session);$client->connect();$this->login($client,$session);$session->sent=[];

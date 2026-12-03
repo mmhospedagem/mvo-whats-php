@@ -80,6 +80,14 @@ Comandos ainda não iniciados expiram no prazo solicitado. Um comando encontrado
 
 ## Receber no terminal
 
+### Atualizações cifradas de mensagens próprias
+
+Em conversas individuais, uma edição ou voto referente a uma mensagem própria pode depender do PN ou LID da conta, mesmo quando um registro antigo/importado guardou o contato como autor. O SDK tenta primeiro os pares de remetentes que já usava e acrescenta alternativas das credenciais próprias quando a chave da mensagem original tem `fromMe: true` ou a atualização veio de um aparelho próprio autenticado. A identidade própria só é acrescentada ao papel correspondente: autor da mensagem original ou remetente da atualização.
+
+Cada alternativa precisa autenticar o mesmo conteúdo por AES-GCM. A recuperação não reescreve autores, segredos ou destinos persistidos. Grupos e broadcasts mantêm a política anterior; falhas continuam informando `addon_authentication_failed` ou `parent_message_secret_unavailable`. Os testes usam pares Signal locais, sem homologação em conta real para esta alteração.
+
+Na API criptográfica de baixo nível, `AddonCrypto::decryptWithSenderFallback()` aceita o oitavo argumento opcional `additionalSenderPairs`, uma lista de pares `[autorJid, remetenteJid]`. Eles são normalizados, deduplicados e tentados depois dos pares existentes; os sete argumentos anteriores permanecem compatíveis.
+
 O worker mostra o tipo e o resumo do conteúdo recebido depois da validação criptográfica, com remetente e horário. O evento `message` preserva `data`, `proto`, contexto e o descritor de mídia; `message_protocol` informa ações de protocolo. Falhas de descriptografia geram `message_error` e pedido limitado de retry. Veja [TIPOS-MENSAGENS.md](TIPOS-MENSAGENS.md) e [MIDIA.md](MIDIA.md) para os formatos e exemplos.
 
 Portadores de distribuição de chaves acompanhados somente de `messageContextInfo` são controles internos, sem evento de mensagem vazia. Contexto sozinho, conteúdo real e campos futuros desconhecidos continuam seguindo o fluxo de recebimento. Em grupos, uma distribuição individual descriptografada não confirma o conteúdo `skmsg`: se esse conteúdo falhar, o retry continua limitado e persistente. Um portador individual inválido não impede receber um único `skmsg` autenticado por chave de grupo já estabelecida; cada tentativa usa uma transação separada, preservando o rollback das ratchets.
