@@ -55,6 +55,8 @@ Carregue `vendor/autoload.php` da aplicação. Não copie classes para outro nam
 
 ## Metadados em envios tipados
 
+Envelopes de figurinha `lottieStickerMessage` e `audioStickerMessage` mantêm `enc.mediatype=sticker`. Contexto, citação e temporizador pertencem ao conteúdo interno, inclusive em envelopes aninhados; a aplicação de contexto não modifica arrays do chamador com referências PHP. `ContentDecoder::decode()` expõe `context` com `expiration` e `ephemeralSettingTimestamp` internos. Um envelope vazio não fornece mídia para download. Validação de formato/Signal local não comprova reprodução no aplicativo.
+
 `sendMessage()` aceita `messageContextInfo` no conteúdo tipado, incluindo o caminho que prepara upload de mídia. A mesclagem é na raiz de `Message`; campos já gerados pelo builder prevalecem. Não confunda esse envelope com `contextInfo`: citação, menções, encaminhamento e expiração permanecem na submensagem correspondente. Em `raw`, mantenha os metadados dentro de `message`; a opção externa não altera o payload bruto. O agrupador de álbum usa `enc.mediatype=collection`, mantendo o tipo externo de texto.
 
 No recebimento, SKDM acompanhado somente de metadados é controle interno; contexto sem SKDM e campos desconhecidos continuam expostos. Sucesso na distribuição individual não confirma o `skmsg`: a falha do conteúdo mantém retry limitado. O descarte de um portador individual inválido exige que o único `skmsg` seja autenticado por uma chave de grupo já estabelecida, em transação separada.

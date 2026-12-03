@@ -18,7 +18,7 @@ Fachadas e uploads pertencem à conexão de origem; após reconectar, obtenha os
 
 - [Conexão e eventos de sessão](https://github.com/mmhospedagem/mvo-whats-php/blob/main/docs/CONEXAO.md): QR rotativo, código, restauração, ACK de nós status e accountInfo.
 - [Persistência e mensagens](https://github.com/mmhospedagem/mvo-whats-php/blob/main/docs/MENSAGENS.md): worker, ACK, recibos, replay, placeholders message_unavailable/sender_drop e envio para usernames.
-- [Tipos de mensagem](https://github.com/mmhospedagem/mvo-whats-php/blob/main/docs/TIPOS-MENSAGENS.md): conteúdo estruturado e campos de envio.
+- [Tipos de mensagem](https://github.com/mmhospedagem/mvo-whats-php/blob/main/docs/TIPOS-MENSAGENS.md): conteúdo estruturado, envelopes de figurinha Lottie/com áudio e contexto interno sem modificar o chamador.
 - [Mídia](https://github.com/mmhospedagem/mvo-whats-php/blob/main/docs/MIDIA.md): upload/download e processamento opcional.
 - [Identidades](https://github.com/mmhospedagem/mvo-whats-php/blob/main/docs/IDENTIDADES.md): PN, LID, aliases e privacidade.
 - [Formulários nativos](https://github.com/mmhospedagem/mvo-whats-php/blob/main/docs/FORMULARIOS.md): tipo form, texto livre portável com cancel_option explícito, InputFields Android e limites de validação.

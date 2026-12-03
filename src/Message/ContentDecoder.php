@@ -19,6 +19,9 @@ final class ContentDecoder
             foreach (SchemaCodec::fields('Message') as $name => $field) {
                 if (!in_array($field['type'], ['Message.FutureProofMessage','Message.DeviceSentMessage'], true) || !isset($message[$name])) continue;
                 $wrapper = $message[$name];
+                // Empty sticker envelopes still identify a media/sticker stanza.
+                // There is no inner message to descend into in that case.
+                if (in_array($name,['lottieStickerMessage','audioStickerMessage'],true) && is_array($wrapper) && !isset($wrapper['message'])) continue;
                 if (!is_array($wrapper) || !isset($wrapper['message']) || !is_array($wrapper['message'])) throw new \UnexpectedValueException('Message wrapper missing body');
                 if ($name === 'deviceSentMessage') $destination = $wrapper['destinationJid'] ?? $destination;
                 $wrappers[] = $name; $next = $wrapper['message']; break;
@@ -52,6 +55,7 @@ final class ContentDecoder
             'pinInChatMessage'=>($data['type'] ?? 0) === 2 ? 'unpin' : 'pin',
             'keepInChatMessage'=>($data['keepType'] ?? 0) === 2 ? 'unkeep' : 'keep',
             'audioMessage'=>($data['ptt'] ?? false) ? 'ptt' : 'audio',
+            'stickerMessage','lottieStickerMessage','audioStickerMessage'=>'sticker',
             'videoMessage'=>($data['gifPlayback'] ?? false) ? 'gif' : 'video',
             'protocolMessage'=>'protocol', '_unknown',null=>'unsupported',
             default=>self::name($contentType),

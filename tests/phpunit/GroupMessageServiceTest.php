@@ -3,6 +3,7 @@ declare(strict_types=1);
 namespace MVO\Tests;
 
 use PHPUnit\Framework\TestCase;
+use PHPUnit\Framework\Attributes\DataProvider;
 use MVO\Auth\CredentialStore;
 use MVO\Message\MessageService;
 use MVO\Protocol\{BinaryCodec,BinaryNode,Jid};
@@ -131,6 +132,30 @@ final class GroupMessageServiceTest extends TestCase
         $second = $this->messages[self::ALICE][1]; self::assertNull($second->child('participants'));
         $bob->handleNode(self::incoming($second,self::ALICE,self::BOB));
         self::assertSame('location', $this->events[self::BOB][1][1]['type']);
+    }
+
+    public static function stickerWrappers():iterable
+    {
+        yield 'Lottie'=>['lottieStickerMessage'];yield 'audio'=>['audioStickerMessage'];
+    }
+    #[DataProvider('stickerWrappers')]
+    public function testWrappedStickerUsesStickerStanzaAndPreservesContextAcrossGroupEncryption(string $wrapper):void
+    {
+        $alice=$this->service(self::ALICE);$bob=$this->service(self::BOB);
+        $sticker=['stickerMessage'=>['mimetype'=>'image/webp','isLottie'=>true,'audioMessage'=>['mimetype'=>'audio/ogg']]];
+        $message=['ephemeralMessage'=>['message'=>[$wrapper=>['message'=>&$sticker]]]];$before=serialize($message);
+        $result=$alice->sendMessage(self::GROUP,['type'=>'raw','message'=>$message,
+            'quote'=>['id'=>'QUOTED','remoteJid'=>self::GROUP,'participant'=>self::BOB,'fromMe'=>false,'message'=>['conversation'=>'Original']],
+            'contextInfo'=>['expirationSeconds'=>60,'ephemeralSettingTimestamp'=>1700000000]]);
+        self::assertSame('server_ack',$result['status']);self::assertSame($before,serialize($message));
+        $node=$this->messages[self::ALICE][0];self::assertSame('media',$node->attrs['type']);
+        self::assertSame('skmsg',$node->child('enc')->attrs['type']);self::assertSame('sticker',$node->child('enc')->attrs['mediatype']);
+        self::assertTrue($bob->handleNode(self::incoming($node,self::ALICE,self::BOB)));
+        $event=$this->events[self::BOB][0][1];self::assertSame('audio-sticker',$event['type']);
+        self::assertSame('QUOTED',$event['quote']['id']);
+        $inner=$event['proto']['ephemeralMessage']['message'][$wrapper]['message']['stickerMessage'];
+        self::assertSame(60,$inner['contextInfo']['expiration']);self::assertSame(1700000000,$inner['contextInfo']['ephemeralSettingTimestamp']);
+        self::assertSame('Original',$inner['contextInfo']['quotedMessage']['conversation']);
     }
 
     public function testNativeButtonsUseCompanionMetadataAndAuthenticatedGroupContent():void

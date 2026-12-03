@@ -36,6 +36,10 @@ Conteúdos tipados aceitam `messageContextInfo` como array PHP com os campos de 
 
 `quote`, `mentions`, encaminhamento e expiração continuam no `contextInfo` da submensagem correspondente. Não mova essas opções para `messageContextInfo`. No formato `raw`, os metadados devem estar dentro de `message`; a opção externa não modifica o protobuf bruto.
 
+Figurinhas nos envelopes `lottieStickerMessage` e `audioStickerMessage` usam `type=media` e `enc.mediatype=sticker`, inclusive quando estão dentro de outros envelopes. Citação, menções, `expiration` e `ephemeralSettingTimestamp` ficam no `contextInfo` do conteúdo interno e são preservados no recebimento. Aplicar contexto copia o caminho alterado, sem modificar arrays do chamador, mesmo com referências PHP explícitas. Um envelope de figurinha sem corpo conserva a classificação de transporte, mas não fornece descritor de mídia para download.
+
+Essa compatibilidade adapta o [commit Zapo d0590fc](https://github.com/vinikjkkj/zapo/commit/d0590fc85177f57b83d8bb191ddb96d722716e42). Os testes locais cobrem serialização, Signal individual e de grupo e extração de mídia; a reprodução de Lottie/áudio no aplicativo depende de arquivos compatíveis e não foi homologada por esses testes.
+
 O agrupador de um álbum mantém `type=text` e usa `enc.mediatype=collection` no transporte. Isso não muda os descritores individuais das imagens e vídeos nem transforma um ACK em confirmação de entrega.
 
 ## Usar no cliente conectado

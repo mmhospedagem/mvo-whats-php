@@ -145,4 +145,27 @@ final class MessageServiceMessageContextInfoTest extends TestCase
         try{$this->service->sendMessage(self::TO,[...self::image(),'messageContextInfo'=>'invalid']);}
         finally{self::assertSame(0,$this->uploads);}
     }
+
+    public static function stickerWrappers():iterable
+    {
+        yield 'Lottie'=>['lottieStickerMessage'];yield 'audio'=>['audioStickerMessage'];
+    }
+    #[DataProvider('stickerWrappers')]
+    public function testWrappedStickerKeepsQuoteAndTimerInDecryptedSignalContent(string $wrapper):void
+    {
+        $sticker=['stickerMessage'=>['mimetype'=>'image/webp','isLottie'=>true,'audioMessage'=>['mimetype'=>'audio/ogg']]];
+        $message=[$wrapper=>['message'=>&$sticker]];$before=serialize($message);
+        $this->service->sendMessage(self::TO,['type'=>'raw','message'=>$message,
+            'quote'=>['id'=>'QUOTED','remoteJid'=>self::TO,'fromMe'=>false,'message'=>['conversation'=>'Original']],
+            'contextInfo'=>['expirationSeconds'=>86400,'ephemeralSettingTimestamp'=>1700000000]]);
+        self::assertSame($before,serialize($message));self::assertSame(0,$this->uploads);
+        self::assertSame('sticker',$this->encAttrs['mediatype']);
+        $inner=$this->received[$wrapper]['message']['stickerMessage'];
+        self::assertSame('QUOTED',$inner['contextInfo']['stanzaId']);
+        self::assertSame(86400,$inner['contextInfo']['expiration']);
+        self::assertSame(1700000000,$inner['contextInfo']['ephemeralSettingTimestamp']);
+        self::assertSame('Original',$inner['contextInfo']['quotedMessage']['conversation']);
+        self::assertArrayNotHasKey('contextInfo',$this->received[$wrapper]);
+        self::assertTrue($inner['isLottie']);self::assertSame('audio/ogg',$inner['audioMessage']['mimetype']);
+    }
 }

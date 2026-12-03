@@ -4,6 +4,8 @@ As versões da biblioteca seguem versionamento semântico. Mudanças no protocol
 
 ## Em desenvolvimento — WhatsApp
 
+- Compatibilidade com Zapo `d0590fc` (#353): figurinhas Lottie/com áudio mantêm `mediatype=sticker`, inclusive em envelopes vazios. Contexto interno preserva citações e temporizadores sem modificar referências PHP do chamador. Regressões locais cobrem envelopes, mídia, Signal individual e grupos; reprodução no aplicativo não homologada.
+
 - Adaptador experimental `businessAgent()` para 39 documentos nativos por sessão QR, com allowlist, guard e projeção de resposta; token/cooldown compartilhados com formulários. Autenticação e dez consultas validadas em uma conta; inclui controle global V2, seis subconjuntos de entrada tipados e confirmação de reengajamento por valores aplicados. Não cobre todo o produto Meta Business Agent.
 
 - Avisos de mensagens indisponíveis emitem `message_unavailable` com `kind`, incluindo `sender_drop` para conversas restritas ao celular principal. Placeholders individuais e de grupo recebem ACK, evitando retry por ausência de conteúdo cifrado.

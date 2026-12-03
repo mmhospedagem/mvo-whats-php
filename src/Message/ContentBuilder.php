@@ -330,19 +330,32 @@ final class ContentBuilder
      * @return array<string,mixed> */
     private static function applyContext(array $message, array $context): array
     {
+        $message = self::copyContextFields($message);
         if (isset($message['conversation'])) { $message['extendedTextMessage'] = ['text'=>$message['conversation']]; unset($message['conversation']); }
         foreach ($message as $name => $body) {
             if ($name === 'messageContextInfo') continue;
             $field = SchemaCodec::fields('Message')[$name] ?? null;
             if ($field === null || !is_array($body)) continue;
             if (in_array($field['type'],['Message.FutureProofMessage','Message.DeviceSentMessage'],true) && isset($body['message'])) {
-                $message[$name]['message'] = self::applyContext($body['message'],$context); return $message;
+                $wrapper = self::copyContextFields($body);
+                $wrapper['message'] = self::applyContext($body['message'],$context);
+                $message[$name] = $wrapper; return $message;
             }
             if (isset(SchemaCodec::fields($field['type'])['contextInfo'])) {
-                $message[$name]['contextInfo'] = array_replace($body['contextInfo'] ?? [], $context); return $message;
+                $target = self::copyContextFields($body);
+                $target['contextInfo'] = array_replace(self::copyContextFields($body['contextInfo'] ?? []), $context);
+                $message[$name] = $target; return $message;
             }
         }
         throw new \InvalidArgumentException('This message type has no contextInfo field');
+    }
+
+    /** Rebuild only the modified path: ordinary array copies retain explicit PHP references.
+     * @param array<string,mixed> $fields
+     * @return array<string,mixed> */
+    private static function copyContextFields(array $fields):array
+    {
+        $copy=[];foreach($fields as$name=>$value)$copy[$name]=$value;return $copy;
     }
 
     /**
@@ -376,6 +389,7 @@ final class ContentBuilder
         if (isset($m['keepInChatMessage']) && ($m['keepInChatMessage']['key']['fromMe'] ?? false) && in_array($m['keepInChatMessage']['keepType'] ?? 0,[2,'UNDO_KEEP_FOR_ALL'],true)) $attrs['edit'] = '7';
         $mediaTypes = ['imageMessage'=>'image','videoMessage'=>'video','ptvMessage'=>'ptv','audioMessage'=>'audio','documentMessage'=>'document','stickerMessage'=>'sticker','stickerPackMessage'=>'sticker_pack','locationMessage'=>'location','liveLocationMessage'=>'livelocation','contactMessage'=>'vcard','contactsArrayMessage'=>'contact_array','listMessage'=>'list','listResponseMessage'=>'list_response','buttonsMessage'=>'button','buttonsResponseMessage'=>'buttons_response','orderMessage'=>'order','productMessage'=>'product','groupInviteMessage'=>'url','interactiveResponseMessage'=>'native_flow_response','messageHistoryBundle'=>'group_history','albumMessage'=>'collection','scheduledCallCreationMessage'=>'scheduled_call','scheduledCallEditMessage'=>'scheduled_call_edit'];
         foreach ($mediaTypes as $field => $mediaType) if (isset($m[$field])) { $enc['mediatype'] = $mediaType; break; }
+        if (!isset($enc['mediatype']) && (isset($m['lottieStickerMessage']) || isset($m['audioStickerMessage']))) $enc['mediatype'] = 'sticker';
         if ($m['audioMessage']['ptt'] ?? false) $enc['mediatype'] = 'ptt';
         if ($m['videoMessage']['gifPlayback'] ?? false) $enc['mediatype'] = 'gif';
         if ($m['locationMessage']['isLive'] ?? false) $enc['mediatype'] = 'livelocation';
