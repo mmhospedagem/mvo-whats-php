@@ -241,14 +241,14 @@ final class GroupTransport
     }
 
     /** Record distribution only after this exact persisted message is server-acknowledged. */
-    public function acknowledge(string $id): void
+    public function acknowledge(string $id,bool $complete=true): void
     {
-        $this->store->transaction(function () use ($id):void {
+        $this->store->transaction(function () use ($id,$complete):void {
             $bytes = $this->store->get('group-distribution-pending', $id);
             if ($bytes === null) return;
             $pending = json_decode($bytes, true, 32, JSON_THROW_ON_ERROR);
             if (!is_array($pending) || !is_string($pending['token'] ?? null) || !is_array($pending['devices'] ?? null)) throw new \UnexpectedValueException('Invalid pending group distribution');
-            foreach ($pending['devices'] as $key) {
+            foreach ($complete?$pending['devices']:[] as $key) {
                 if (!is_string($key)) throw new \UnexpectedValueException('Invalid pending group device');
                 $this->store->set('group-distributed', $key, $pending['token']);
             }

@@ -45,6 +45,15 @@ final class MessageServiceTest extends TestCase
         return $path;
     }
 
+    public function testMissingSessionRetryHasTypedReasonAndKeepsReceiptRouting():void
+    {
+        $service=$this->service(static fn():never=>throw new \LogicException('Retry receipt must not query'));
+        $body=\MVO\Signal\SignalCodec::writeMessage($this->credentials['signedPreKey']['public'],0,0,str_repeat('x',16)).str_repeat('a',8);
+        $service->handleNode(new BinaryNode('message',['from'=>'5522000000000:99@hosted','id'=>'hosted-retry','t'=>'100'],[new BinaryNode('enc',['type'=>'msg'],$body)]));
+        $receipt=array_values(array_filter($this->sent,static fn(BinaryNode $node):bool=>$node->tag==='receipt'&&($node->attrs['type']??null)==='retry'))[0];
+        self::assertSame('5522000000000:99@hosted',$receipt->attrs['to']);self::assertSame('1',$receipt->child('retry')->attrs['error']);self::assertSame('1',$receipt->child('retry')->attrs['count']);self::assertSame(1,$this->events[0][1]['retryReason']);self::assertNull($this->store->getSession('5522000000000:99@s.whatsapp.net'));
+    }
+
     /** @return array<string,mixed> */
     private static function credentials(string $jid): array
     {

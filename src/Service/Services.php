@@ -98,6 +98,7 @@ final class Services
     public function email(): EmailService { return $this->email ??= new EmailService($this->transport); }
     public function bot(): BotService { return $this->bot ??= new BotService($this->transport,$this->sendBotPrompt); }
     public function mex(): MexService { return $this->mex; }
+    public function accountLimits():AccountLimitsService{return new AccountLimitsService($this->mex);}
     /** @param callable(string|list<string>,string|array<string,mixed>,array<string,mixed>):array<string,mixed> $publisher
      * @param callable(string,string):array<string,mixed> $revoker */
     public function configureGroupStatusPublishing(callable $publisher,callable $revoker):void

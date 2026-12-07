@@ -160,6 +160,18 @@ final class MessageIdentityTest extends TestCase
         self::assertSame(self::LID,(new IdentityService($this->store))->resolveLid(self::PN));
     }
 
+    public function testHostedDevice99CanReceiveAndReplyWithoutUsingAnotherDeviceRatchet():void
+    {
+        foreach(['5522000000000:99@hosted','77770000000:99@hosted.lid']as$raw){
+            $peer=$this->peer($raw);$service=$this->service();$service->handleNode($this->incoming($peer,'hosted-'.count($this->events)));
+            $event=$this->events[array_key_last($this->events)];self::assertSame('message',$event[0]);self::assertSame(99,$event[1]['senderDevice']);self::assertSame('authenticated',$event[1]['text']);
+            $canonical=Jid::parse($raw)->canonical();self::assertNotNull($this->store->getSession((string)$canonical));self::assertNull($this->store->getSession((string)new Jid($canonical->user,$canonical->server,1)));
+            $reply=$this->signal->encrypt($raw,MessageCodec::pad(MessageCodec::text('hosted reply')));
+            self::assertSame('hosted reply',MessageCodec::decode(MessageCodec::unpad($peer['signal']->decrypt(self::OWN,$reply['type'],$reply['ciphertext'])))['text']);
+            $followup=$peer['signal']->encrypt(self::OWN,MessageCodec::pad(MessageCodec::text('follow-up')));$service->handleNode(new BinaryNode('message',['from'=>$raw,'id'=>'followup-'.$canonical->server],[new BinaryNode('enc',['type'=>$followup['type']],$followup['ciphertext'])]));self::assertSame('follow-up',$this->events[array_key_last($this->events)][1]['text']);
+        }
+    }
+
     public function testTamperedSignalDoesNotLearnAliasesAndOriginalStillAuthenticates():void
     {
         $peer=$this->peer('77770000000:2@lid');$node=$this->incoming($peer,'tampered',['sender_pn'=>self::PN]);$enc=$node->child('enc');

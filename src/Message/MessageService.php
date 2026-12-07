@@ -1273,12 +1273,13 @@ final class MessageService
             if (!in_array($metadata['status'],['delivered','read','played'],true)) $metadata['status'] = 'server_ack';
             unset($metadata['serverCode']);
             $metadata['acknowledgedAt'] = time();
+            if(isset($node->attrs['phash'],$ack->attrs['phash'])&&$ack->attrs['phash']!=='')$metadata['participantHashMismatch']=!hash_equals($node->attrs['phash'],$ack->attrs['phash']);
             if(in_array($ack->attrs['addressing_mode']??null,['pn','lid'],true)){
                 $metadata['addressingMode']=$ack->attrs['addressing_mode'];
                 $metadata['ack']=['addressingMode'=>$ack->attrs['addressing_mode']];
             }
             $this->updateOutbox($metadata);
-            $this->groups->acknowledge($metadata['id']);
+            $this->groups->acknowledge($metadata['id'],($metadata['participantHashMismatch']??false)!==true);
         } catch (\Throwable $error) {
             // A receipt may arrive while query() is waiting. Never erase observed delivery.
             $metadata=[...$metadata,...($this->outbox($metadata['id'])['metadata'] ?? [])];
@@ -1293,6 +1294,7 @@ final class MessageService
         // Local state must be committed before application callbacks can throw or stop the worker.
         $this->projectAcknowledgedOutgoing($metadata);
         ($this->emit)('message_ack', $metadata);
+        if(($metadata['participantHashMismatch']??false)===true)($this->emit)('message_delivery_warning',['id'=>$metadata['id'],'to'=>$metadata['to'],'status'=>$metadata['status'],'reason'=>'participant_hash_mismatch','retryWholeMessage'=>false]);
         if ($metadata['to']===StatusStore::CHAT) {
             $record=$this->outbox($metadata['id']);
             $bytes=is_string($record['plaintext']??null)?base64_decode($record['plaintext'],true):false;
@@ -1419,9 +1421,11 @@ final class MessageService
                 $this->recordSyncedStatusReadReceipt($id,$node);
                 $this->persistReceiptStatus($id,$node,$type);
                 $schedule=$this->outbox($id)['metadata']['nativeSchedule']??null;
+                $username=\MVO\Service\IdentityEvents::username($node->attrs['username']??null);
                 ($this->emit)('message_receipt', ['id'=>$id,'from'=>$node->attrs['from'] ?? '', 'type'=>$type,
                     'participant'=>$node->attrs['participant'] ?? null,'timestamp'=>$node->attrs['t'] ?? null]+
-                    ($schedule===null?[]:['nativeSchedule'=>$schedule,'beforeScheduledTime'=>($schedule['action']??null)==='create'&&self::beforeNativeRelease($schedule,$node)]));
+                    ($schedule===null?[]:['nativeSchedule'=>$schedule,'beforeScheduledTime'=>($schedule['action']??null)==='create'&&self::beforeNativeRelease($schedule,$node)])+
+                    ($username===null?[]:['senderUsername'=>$username]));
             }
             if (in_array($type,['retry','enc_rekey_retry'],true)) $this->queueRecipientRetry($node);
             return true;
@@ -1467,10 +1471,16 @@ final class MessageService
         $refused=isset($node->attrs['error'])||($node->attrs['type']??null)==='error'||$node->child('error')!==null;
         $metadata['status']=$refused?'rejected':'server_ack';
         if($refused){$code=$node->child('error')?->attrs['code']??$node->attrs['error']??'';$metadata['serverCode']=preg_match('/^[0-9]{1,5}$/D',$code)===1?$code:null;}
-        else{$metadata['acknowledgedAt']=time();unset($metadata['serverCode']);}
+        else{
+            $metadata['acknowledgedAt']=time();unset($metadata['serverCode']);
+            $bytes=base64_decode($record['node'],true);$original=$bytes===false?null:(new BinaryCodec())->decode($bytes);
+            if(isset($original?->attrs['phash'],$node->attrs['phash'])&&$node->attrs['phash']!=='')$metadata['participantHashMismatch']=!hash_equals($original->attrs['phash'],$node->attrs['phash']);
+        }
         $this->updateOutbox($metadata);
-        if(!$refused){$this->groups->acknowledge($metadata['id']);$this->projectAcknowledgedOutgoing($metadata);}
-        ($this->emit)($refused?'message_error':'message_ack',$metadata);return true;
+        if(!$refused){$this->groups->acknowledge($metadata['id'],($metadata['participantHashMismatch']??false)!==true);$this->projectAcknowledgedOutgoing($metadata);}
+        ($this->emit)($refused?'message_error':'message_ack',$metadata);
+        if(!$refused&&($metadata['participantHashMismatch']??false)===true)($this->emit)('message_delivery_warning',['id'=>$metadata['id'],'to'=>$metadata['to'],'status'=>$metadata['status'],'reason'=>'participant_hash_mismatch','retryWholeMessage'=>false]);
+        return true;
     }
 
     /** @param array<string,mixed> $schedule */
@@ -1755,7 +1765,7 @@ final class MessageService
         $senders=[$sender];
         foreach([(string)$senderAddress,$senderAlias]as$candidate)if($candidate!==null&&$this->signal->hasSession($candidate))$senders[]=$candidate;
         $senders=array_values(array_unique($senders));
-        $decoded = null; $failure = false; $unsupported = false;
+        $decoded = null; $failure = false; $unsupported = false; $retryReason=0;
         $msmsgNodes=array_values(array_filter(self::children($node,'enc'),static fn(BinaryNode $enc):bool=>($enc->attrs['type'] ?? '')==='msmsg'));
         $encryptedNodes = $msmsgNodes!==[] ? $msmsgNodes : ($multi ? [$node] : self::children($node,'enc'));
         if ($multi && $msmsgNodes===[]) {
@@ -1841,7 +1851,7 @@ final class MessageService
                     return $value;
                 });
                 break 2;
-            } catch (\Throwable) { $failure = true; }
+            } catch (\Throwable $error) { $failure = true; if($error instanceof \MVO\Signal\SignalDecryptionException)$retryReason=$error->retryReason; }
             }
         }
         if ($decoded === null) {
@@ -1851,8 +1861,8 @@ final class MessageService
                     ($this->emit)('message_error',['id'=>$id,'from'=>$from,'reason'=>'bot_chunk_authentication_failed']);
                     return;
                 }
-                $this->retryReceipt($node);
-                ($this->emit)('message_error', ['id'=>$id,'from'=>$from,'reason'=>'decrypt_failed']);
+                $this->retryReceipt($node,$retryReason);
+                ($this->emit)('message_error', ['id'=>$id,'from'=>$from,'reason'=>'decrypt_failed','retryReason'=>$retryReason]);
             } else {
                 $this->ack($node, 'message');
                 ($this->emit)('message_unsupported', ['id'=>$id,'from'=>$from,
@@ -1954,6 +1964,7 @@ final class MessageService
      * @return array<string,mixed> */
     private function incomingIdentities(array $event,BinaryNode $node,Jid $address,Jid $sender,array $credentials):array
     {
+        if(($username=\MVO\Service\IdentityEvents::username($node->attrs['username']??null))!==null)$event['senderUsername']=$username;
         $multi=in_array($address->server,['g.us','broadcast'],true);
         $suffix=$sender->server==='lid'?'pn':'lid';
         $senderRaw=$node->attrs[$multi?'participant_'.$suffix:'sender_'.$suffix]??$node->attrs['sender_'.$suffix]??null;
@@ -2268,13 +2279,14 @@ final class MessageService
         $this->receipts->enqueue(new BinaryNode('receipt', $attrs));
     }
 
-    private function retryReceipt(BinaryNode $node): void
+    private function retryReceipt(BinaryNode $node,int $reason=0): void
     {
         $key = hash('sha256', $node->attrs['from']."\0".$node->attrs['id']);
         $count = (int) ($this->store->get('message-retries', $key) ?? '0')+1;
         if ($count > 3) { $this->ack($node, 'message'); return; }
         $this->store->set('message-retries', $key, (string) $count);
         $retry = ['count'=>(string) $count,'id'=>$node->attrs['id'],'v'=>'1'];
+        if($reason>0)$retry['error']=(string)$reason;
         if (isset($node->attrs['t'])) $retry['t'] = $node->attrs['t'];
         $credentials = ($this->getCredentials)();
         $content = [new BinaryNode('retry', $retry),new BinaryNode('registration', [], pack('N', $credentials['registrationId']))];

@@ -61,6 +61,11 @@ final class ServiceTransport
     }
     public function configurePrivacyTokens(TrustedContactTokenService $service):void {$this->privacyTokens=$service;}
     public function configureIdentities(IdentityService $service):void {$this->identities=$service;}
+    /** @param list<array<string,mixed>> $participants */
+    public function observeParticipantIdentities(array $participants):void
+    {
+        $this->identities?->observeParticipants($participants);
+    }
     public function send(BinaryNode $node): void {
         if($this->privacyTokens!==null && $node->tag==='presence' && ($node->attrs['type'] ?? '')==='subscribe' && $node->child('tctoken')===null){$token=$this->privacyTokens->resolveReceiverTokenNode($node->attrs['to'] ?? '');if($token!==null)$node=new BinaryNode($node->tag,$node->attrs,[...self::children($node),$token]);}
         ($this->send)($node);

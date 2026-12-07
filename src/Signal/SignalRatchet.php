@@ -47,7 +47,7 @@ final class SignalRatchet
      */
     private static function selectMessageKey(array $chain,int $counter): array
     {
-        if ($counter-$chain['index'] > self::MAX_SKIPPED_KEYS) throw new \UnexpectedValueException('Signal message too far in future');
+        if ($counter-$chain['index'] > self::MAX_SKIPPED_KEYS) throw new SignalDecryptionException('Signal message too far in future',SignalDecryptionException::FUTURE_MESSAGE);
         if ($counter < $chain['index']) {
             foreach ($chain['unused'] as $index=>$key) {
                 if ($key['index'] !== $counter) continue;
@@ -111,9 +111,9 @@ final class SignalRatchet
         }
         $key = $selected['key'];
         $mac = substr(Crypto::hmac($key['macKey'],$session['remoteIdentity'].$session['localIdentity'].substr($message['body'],0,-8)),0,8);
-        if (!hash_equals($mac,substr($message['body'],-8))) throw new \UnexpectedValueException('Invalid Signal message MAC');
+        if (!hash_equals($mac,substr($message['body'],-8))) throw new SignalDecryptionException('Invalid Signal message MAC',SignalDecryptionException::BAD_MAC);
         $plaintext = openssl_decrypt($message['ciphertext'],'aes-256-cbc',$key['cipherKey'],OPENSSL_RAW_DATA,$key['iv']);
-        if ($plaintext === false) throw new \UnexpectedValueException('Invalid Signal AES-CBC padding');
+        if ($plaintext === false) throw new SignalDecryptionException('Invalid Signal AES-CBC padding',SignalDecryptionException::INVALID_MESSAGE);
 
         // Only generate/advance the sending ratchet after authenticating the message.
         if ($chainIndex === null) {

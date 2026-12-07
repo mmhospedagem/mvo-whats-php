@@ -21,19 +21,22 @@ final class AppStateService
     private bool $syncRequested=false;
     private ?AppStateProjector $projector=null;
     private bool $primaryMode=false;
+    private \Closure $clock;
     /**
      * @param callable(BinaryNode,float):BinaryNode $query
      * @param callable(string,array<string,mixed>):void|null $emit
      * @param callable(array<string,mixed>):string|null $downloadExternal
      * @param callable(string):bool|null $ownDevice
-     * @param callable(string):array<string,mixed>|null $messageRange */
-    public function __construct(private readonly SignalStore $store,callable $query,?callable $emit=null,?callable $downloadExternal=null,?callable $ownDevice=null,?callable $messageRange=null)
+     * @param callable(string):array<string,mixed>|null $messageRange
+     * @param callable():int|null $clock */
+    public function __construct(private readonly SignalStore $store,callable $query,?callable $emit=null,?callable $downloadExternal=null,?callable $ownDevice=null,?callable $messageRange=null,?callable $clock=null)
     {
         $this->query=\Closure::fromCallable($query);
         $this->emit=$emit===null?null:\Closure::fromCallable($emit);
         $this->download=$downloadExternal===null?null:\Closure::fromCallable($downloadExternal);
         $this->ownDevice=$ownDevice===null?null:\Closure::fromCallable($ownDevice);
         $this->messageRange=$messageRange===null?null:\Closure::fromCallable($messageRange);
+        $this->clock=$clock===null?time(...):\Closure::fromCallable($clock);
     }
     /** Uses the same durable transaction for cryptographic collection state and local history projection. */
     public function setProjector(AppStateProjector $projector): void { $this->projector=$projector; }
@@ -196,6 +199,8 @@ final class AppStateService
             for ($round=0;$remaining!==[] && $round<8;$round++) {
                 $nodes=[]; $uploads=[];
                 foreach ($remaining as $collection) {
+                    $until=$this->backoffUntil($collection);
+                    if($until>($this->clock)()){$results[$collection]=$this->limitedResult($collection,$until);continue;}
                     $state=$this->collectionState($collection); $children=[];
                     $pending=array_values(array_filter($this->pendingMutations(),static fn($m)=>$m['collection']===$collection));
                     if ($round>0 && $state['initialized'] && $pending!==[] && $this->activeKey()===null) {
@@ -212,6 +217,10 @@ final class AppStateService
                 if ($nodes===[]) { $remaining=[]; break; }
                 $requested=array_column(array_map(static fn(BinaryNode $node)=>$node->attrs,$nodes),'name');
                 $response=($this->query)(new BinaryNode('iq',['to'=>'s.whatsapp.net','type'=>'set','xmlns'=>'w:sync:app:state'],[new BinaryNode('sync',$this->primaryMode?['data_namespace'=>'3']:[],$nodes)]),$timeout);
+                if($response->tag==='iq'&&($response->attrs['type']??'')==='error'&&($until=$this->serverBackoff($response))!==null){
+                    foreach($requested as$collection){$this->store->set('appstate-backoff',$collection,(string)$until);$results[$collection]=$this->limitedResult($collection,$until);}
+                    $remaining=[];break;
+                }
                 if ($response->tag!=='iq' || ($response->attrs['type']??'')!=='result') throw new \RuntimeException('App-state sync IQ failed');
                 $sync=$response->child('sync')??throw new \UnexpectedValueException('App-state response missing sync');
                 $payloads=[]; foreach(is_array($sync->content)?$sync->content:[] as $node) if($node->tag==='collection') $payloads[$node->attrs['name']??'']=$node;
@@ -219,6 +228,7 @@ final class AppStateService
                 foreach ($requested as $collection) {
                     try {
                         $node=$payloads[$collection]??throw new \UnexpectedValueException('App-state response omitted collection');
+                        if(($node->attrs['type']??'')==='error'&&($until=$this->serverBackoff($node))!==null){$this->store->set('appstate-backoff',$collection,(string)$until);$results[$collection]=$this->limitedResult($collection,$until);continue;}
                         $error=$node->child('error'); $conflict=($node->attrs['type']??'')==='error' && ($error?->attrs['code']??'')==='409';
                         if (($node->attrs['type']??'')==='error' && !$conflict) throw new \RuntimeException('App-state collection error '.($error?->attrs['code']??'unknown'));
                         $applied=[]; $snapshotMutations=null; $before=$this->collectionState($collection);
@@ -272,9 +282,26 @@ final class AppStateService
             }
             foreach($remaining as $collection) $results[$collection]['state']='error_retry';
             $this->syncRequested=false;
-            foreach ($results as $result) if (in_array($result['state'], ['error_retry','conflict','success_has_more'],true)) $this->syncRequested=true;
+            foreach ($results as $result) if (in_array($result['state'], ['error_retry','conflict','success_has_more','rate_limited'],true)) $this->syncRequested=true;
             return ['collections'=>array_values($results)];
         } finally { $this->syncing=false; }
+    }
+
+    /** @return list<array{collection:string,retryAt:int,retryAfterSeconds:int}> */
+    public function backoffStatus():array
+    {
+        $out=[];foreach(self::COLLECTIONS as$collection){$until=$this->backoffUntil($collection);if($until>($this->clock)())$out[]=['collection'=>$collection,'retryAt'=>$until,'retryAfterSeconds'=>$until-($this->clock)()];}return $out;
+    }
+    private function backoffUntil(string $collection):int{return (int)($this->store->get('appstate-backoff',$collection)??0);}
+    /** @return array{collection:string,state:string,retryAt:int,retryAfterSeconds:int} */
+    private function limitedResult(string $collection,int $until):array{return ['collection'=>$collection,'state'=>'rate_limited','retryAt'=>$until,'retryAfterSeconds'=>max(0,$until-($this->clock)())];}
+    private function serverBackoff(BinaryNode $node):?int
+    {
+        $error=$node->child('error');$code=$error?->attrs['code']??$node->attrs['code']??'';
+        if($code!=='429')return null;
+        $seconds=$error?->attrs['backoff']??$node->attrs['backoff']??null;
+        if(!is_string($seconds)||!ctype_digit($seconds)||strlen($seconds)>8||(int)$seconds<1||(int)$seconds>31536000)return null;
+        return ($this->clock)()+(int)$seconds;
     }
 
     /**

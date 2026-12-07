@@ -26,6 +26,7 @@ while (!str_contains($request, "\r\n\r\n")) {
     if ($line === false) exit(3);
     $request .= $line;
 }
+if($mode==='upgrade-eof'){fclose($client);fclose($server);exit(0);}
 preg_match('/Sec-WebSocket-Key: ([^\r\n]+)/i', $request, $match);
 $accept = base64_encode(sha1(($match[1] ?? '') . '258EAFA5-E914-47DA-95CA-C5AB0DC85B11', true));
 if ($mode === 'bad-accept') $accept = 'incorrect';
@@ -70,5 +71,6 @@ elseif ($mode === 'noncanonical') fwrite($client, "\x82\x7e\x00\x01x");
 elseif ($mode === 'oversized') fwrite($client, "\x82\x7f" . pack('NN', 1, 0));
 elseif ($mode === 'close') fwrite($client, "\x88\x02" . pack('n', 1001));
 elseif ($mode === 'idle') { $receive(); }
+elseif ($mode === 'write-stall') { usleep(4000000); }
 fclose($client);
 fclose($server);

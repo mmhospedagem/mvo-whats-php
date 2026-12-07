@@ -128,3 +128,11 @@ Quando o retry já preparou ciphertext e a escrita não foi confirmada, um conta
 
 
 Os registros bloqueados são removidos por uma varredura local limitada (até 16 por minuto de loop) quando a outbox deixa de existir ou quando o timestamp original da mensagem ultrapassa sete dias. A limpeza não aprova identidades, não retoma envios e não remove ratchets, outbox ou outros pedidos pendentes.
+
+## Eventos de alteração de contato e username
+
+`contact_number_changed` representa uma notificação `contacts/modify` do servidor, com `stanzaId`, `oldPhoneJid`, `newPhoneJid`, `oldLidJid` e `newLidJid`. O cliente deduplica notificações já entregues na mesma sessão persistida, inclusive após reconectar; aplicações ainda devem usar `stanzaId` como chave idempotente. O evento não mescla contatos do CRM nem transfere sessões Signal.
+
+`contact_username_changed` informa `lidJid`, `username` (ou `null` na remoção) e `stanzaId`. Mensagens e recibos podem incluir `senderUsername`; alterações de grupo, `authorUsername`. Metadados de username não aceitam uma chave de contato anexada. O servidor pode não fornecer esses campos.
+
+Consultas correlacionadas de pedidos de entrada e notificações de grupo aprendem pares PN/LID válidos sem sobrescrever vínculos conflitantes já conhecidos. O dispositivo continua fazendo parte do endereço criptográfico. Testes locais cobrem ida, resposta e próxima mensagem para aparelhos 99 em `hosted` e `hosted.lid`, além da preservação do destino hospedado em recibos de retry. Não houve migração global de ratchets nem homologação desta revisão em contas reais.

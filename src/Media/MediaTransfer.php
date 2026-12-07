@@ -65,7 +65,7 @@ final class MediaTransfer
                         rewind($stream);
                         $reply=$this->streamRequest('POST','https://'.$host.$path.'/'.$token.'?auth='.rawurlencode($conn['auth']).'&token='.$token,$stream,$length,null,1048576);
                         if (in_array($reply['status'],[401,403],true) && !$refreshed) { $this->clearConnection(); continue 2; }
-                        if ($reply['status']<200 || $reply['status']>=300) throw new \RuntimeException('Media upload failed with HTTP '.$reply['status']);
+                        if ($reply['status']<200 || $reply['status']>=300) throw new MediaUploadException($reply['status'],$host,$reply['body']);
                         $parsed=json_decode($reply['body'],true,32,JSON_THROW_ON_ERROR);
                         if (!is_array($parsed) || !is_string($parsed['url'] ?? null) || !is_string($parsed['direct_path'] ?? null)) throw new \UnexpectedValueException('Invalid media upload response');
                         $this->validateUrl($parsed['url']); $this->validateDirectPath($parsed['direct_path']);
@@ -104,7 +104,8 @@ final class MediaTransfer
                 if (in_array($reply['status'],[404,410],true)) throw new MediaExpiredException($reply['status']);
                 if ($reply['status']<200 || $reply['status']>=300) throw new \RuntimeException('Media download failed with HTTP '.$reply['status']);
                 rewind($cipher); $plain=StreamMediaCrypto::decrypt($cipher,$descriptor,$this->maxBytes); break;
-            } catch (\Throwable $e) { $last=$e; }
+            } catch (MediaIntegrityException $error) { throw $error; }
+            catch (\Throwable $e) { $last=$e; }
             finally { fclose($cipher); }
         }
         if ($plain===null) {
@@ -173,7 +174,7 @@ final class MediaTransfer
                 try{
                     $response=$this->request('POST','https://'.$host.$path.'/'.$token.'?auth='.rawurlencode($connection['auth']).'&token='.$token,$plain,1048576);
                     if(in_array($response['status'],[401,403],true)&&!$refreshed){$this->clearConnection();continue 2;}
-                    if($response['status']<200||$response['status']>=300)throw new \RuntimeException('Business media upload failed with HTTP '.$response['status']);
+                    if($response['status']<200||$response['status']>=300)throw new MediaUploadException($response['status'],$host,$response['body']);
                     $parsed=json_decode($response['body'],true,32,JSON_THROW_ON_ERROR|JSON_BIGINT_AS_STRING);
                     if(!is_array($parsed))throw new \UnexpectedValueException('Invalid Business upload response');
                     $url=$parsed['url']??null;$direct=$parsed['direct_path']??null;
@@ -211,7 +212,7 @@ final class MediaTransfer
                 try {
                     $reply=$this->request('POST','https://'.$host.'/newsletter/newsletter-'.$type.'/'.$token.'?auth='.rawurlencode($connection['auth']).'&token='.$token,$plain,1048576);
                     if (in_array($reply['status'],[401,403],true) && !$refreshed) { $this->clearConnection(); continue 2; }
-                    if ($reply['status']<200 || $reply['status']>=300) throw new \RuntimeException('Newsletter upload failed with HTTP '.$reply['status']);
+                    if ($reply['status']<200 || $reply['status']>=300) throw new MediaUploadException($reply['status'],$host,$reply['body']);
                     $parsed=json_decode($reply['body'],true,32,JSON_THROW_ON_ERROR);
                     if (!is_array($parsed) || !is_string($parsed['url'] ?? null) || !is_string($parsed['direct_path'] ?? null)) throw new \UnexpectedValueException('Invalid newsletter upload response');
                     $this->validateUrl($parsed['url']); $this->validateDirectPath($parsed['direct_path']);
@@ -292,7 +293,7 @@ final class MediaTransfer
                         continue 2;
                     }
                     if ($response['status'] < 200 || $response['status'] >= 300) {
-                        throw new \RuntimeException('Media upload failed with HTTP '.$response['status']);
+                        throw new MediaUploadException($response['status'],$host,$response['body']);
                     }
                     $parsed = json_decode($response['body'], true, 32, JSON_THROW_ON_ERROR);
                     if (!is_array($parsed) || !isset($parsed['url'], $parsed['direct_path']) || !is_string($parsed['url']) || !is_string($parsed['direct_path']) || $parsed['direct_path'] === '') {
@@ -364,8 +365,10 @@ final class MediaTransfer
                 if ($response['status'] < 200 || $response['status'] >= 300) throw new \RuntimeException('Media download failed with HTTP '.$response['status']);
                 $plain = MediaCrypto::decrypt($response['body'], $type, $key, $descriptor['fileSha256'] ?? null, $descriptor['fileEncSha256'] ?? null);
                 if (strlen($plain) > $this->maxBytes) throw new \LengthException('Media exceeds maxBytes');
-                if ($length !== null && strlen($plain) !== $length) throw new \UnexpectedValueException('Media plaintext length mismatch');
+                if ($length !== null && strlen($plain) !== $length) throw new MediaIntegrityException('Media plaintext length mismatch');
                 break;
+            } catch (MediaIntegrityException $error) {
+                throw $error;
             } catch (\Throwable $error) {
                 $plain = null;
                 $last = $error;

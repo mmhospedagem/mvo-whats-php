@@ -139,3 +139,9 @@ Use `community()` na sessão autenticada para executar os métodos descritos nes
 Os métodos IQ aguardam confirmação do servidor e propagam `MVO\Service\ServiceException` com `operation` e `serverCode`. MEX propaga erros GraphQL, mantém os dados originais e pode retornar `null`; IDs persistidos podem mudar com o serviço. Falhas não apagam credenciais nem autorizam uma nova conexão.
 
 Os testes locais verificam filtros, validação, comandos autenticados, vínculo atômico de subgrupos, solicitações pendentes e falhas parciais. Nenhuma comunidade real foi criada ou alterada nesta entrega. A autorização da conta e a disponibilidade das operações no serviço atual ainda precisam ser homologadas com os dados e permissões da aplicação.
+
+## Chat geral e pedidos de entrada
+
+`$client->group()->createCommunity($subject)` solicita `create_general_chat` por padrão, sem incluir os nós padrão de grupos comuns que o servidor pode rejeitar. Use `['createGeneralChat' => false]` como segundo argumento para não solicitar o chat geral. A existência e o JID efetivos dependem da resposta do WhatsApp.
+
+O evento `group` expõe `action: membership_requests_created` ou `membership_requests_revoked`, preservando a lista `requests`/`participants` e `requestMethod` quando fornecido. O autor da notificação pode aparecer como participante quando o servidor não envia uma lista. Nenhum pedido é aprovado automaticamente.

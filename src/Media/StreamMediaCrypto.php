@@ -54,8 +54,8 @@ final class StreamMediaCrypto
         $remaining=$cipherLength;
         while ($remaining>0) { $chunk=self::read($source,min(65536,$remaining)); $remaining-=strlen($chunk); hash_update($mac,$chunk); hash_update($encHash,$chunk); }
         $tag=self::read($source,10); hash_update($encHash,$tag);
-        if (isset($descriptor['fileEncSha256']) && !hash_equals($descriptor['fileEncSha256'],hash_final($encHash,true))) throw new \UnexpectedValueException('Encrypted hash mismatch');
-        if (!hash_equals(substr(hash_final($mac,true),0,10),$tag)) throw new \UnexpectedValueException('Media MAC mismatch');
+        if (isset($descriptor['fileEncSha256']) && !hash_equals($descriptor['fileEncSha256'],hash_final($encHash,true))) throw new MediaIntegrityException('Encrypted hash mismatch');
+        if (!hash_equals(substr(hash_final($mac,true),0,10),$tag)) throw new MediaIntegrityException('Media MAC mismatch');
         rewind($source); $target=self::temporary(); $plainHash=hash_init('sha256'); $remaining=$cipherLength; $iv=$keys['iv']; $length=0;
         try {
             while ($remaining>0) {
@@ -64,14 +64,14 @@ final class StreamMediaCrypto
                 if ($plain===false) throw new \UnexpectedValueException('Media decryption failed'); $iv=substr($chunk,-16);
                 if ($remaining===0) {
                     $pad=ord($plain[strlen($plain)-1]);
-                    if ($pad<1 || $pad>16 || !hash_equals(str_repeat(chr($pad),$pad),substr($plain,-$pad))) throw new \UnexpectedValueException('Invalid media padding');
+                    if ($pad<1 || $pad>16 || !hash_equals(str_repeat(chr($pad),$pad),substr($plain,-$pad))) throw new MediaIntegrityException('Invalid media padding');
                     $plain=substr($plain,0,-$pad);
                 }
                 $length+=strlen($plain); if ($length>$maxBytes) throw new \LengthException('Media exceeds maxBytes');
                 self::write($target,$plain); hash_update($plainHash,$plain);
             }
-            if (isset($descriptor['fileSha256']) && !hash_equals($descriptor['fileSha256'],hash_final($plainHash,true))) throw new \UnexpectedValueException('Plaintext hash mismatch');
-            if (isset($descriptor['fileLength']) && $length!==$descriptor['fileLength']) throw new \UnexpectedValueException('Media plaintext length mismatch');
+            if (isset($descriptor['fileSha256']) && !hash_equals($descriptor['fileSha256'],hash_final($plainHash,true))) throw new MediaIntegrityException('Plaintext hash mismatch');
+            if (isset($descriptor['fileLength']) && $length!==$descriptor['fileLength']) throw new MediaIntegrityException('Media plaintext length mismatch');
             rewind($target); return $target;
         } catch (\Throwable $e) { fclose($target); throw $e; }
     }

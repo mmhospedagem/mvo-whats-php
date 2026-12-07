@@ -9,6 +9,23 @@ use MVO\Signal\SignalStore;
 final class IdentityService
 {
     public function __construct(private readonly SignalStore $store) {}
+    /** Learn only validated PN/LID pairs supplied by a correlated server response/notification.
+     * @param list<array<string,mixed>> $participants */
+    public function observeParticipants(array $participants):void
+    {
+        $pairs=[];
+        foreach($participants as$p){
+            $jid=$p['jid']??null;if(!is_string($jid))continue;
+            try{
+                $address=Jid::parse($jid);if($address->device!==0)continue;
+                $pn=$p['phoneNumber']??$p['phone_number']??($address->server==='s.whatsapp.net'?$jid:null);
+                $lid=$p['lid']??($address->server==='lid'?$jid:null);
+                if(!is_string($pn)||!is_string($lid))continue;
+                $pairs[]=[self::phone($pn),self::lid($lid)];
+            }catch(\InvalidArgumentException){continue;}
+        }
+        $this->store->transaction(function()use($pairs):void{foreach($pairs as[$pn,$lid])$this->remember($pn,$lid);});
+    }
 
     public static function phone(string $value):string { return self::user($value,'s.whatsapp.net'); }
     public static function lid(string $value):string { return self::user($value,'lid'); }

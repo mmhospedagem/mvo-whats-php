@@ -241,3 +241,7 @@ $client->run();
 `$signerWebAuthn` é um callable da aplicação: recebe as opções WebAuthn binárias enviadas pelo servidor e devolve `['credentialId'=>bytes, 'webauthnAssertion'=>bytes]` obtidos de um autenticador real. A biblioteca implementa o protocolo commit/reveal, X25519/HKDF, handoff, rotação ADV, código de verificação e PairingRequest cifrado; não fabrica a assinatura do autenticador. O padrão de confirmação automática acompanha o projeto de referência; com `autoConfirmPasskey=false`, a aplicação chama `confirmPasskeyVerificationCode()` após conferir o código.
 
 Uma notificação obrigatória sem signer emite `auth_passkey_required`, interrompe a apresentação do QR antigo e aguarda `setPasskeySigner()`. O handler ACKa e agenda o trabalho; assinatura e IQs são executados fora do despacho de nós. Sessão, handoff e trabalhos expiram em cinco minutos. Shortcake foi testado com primário local e vetor criptográfico independente; não houve pareamento real por passkey nesta conta.
+
+## Prazo de escrita
+
+O WebSocket aplica um prazo total à escrita de cada frame, inclusive quando há progresso parcial contínuo. Ao esgotar o prazo configurado, a operação falha e desconecta o transporte. EOF durante o upgrade também deixa a conexão encerrada. Testes de integração usam um servidor TCP local sem acesso ao WhatsApp.

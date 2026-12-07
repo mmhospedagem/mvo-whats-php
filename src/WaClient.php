@@ -404,6 +404,7 @@ final class WaClient
     public function community():\MVO\Service\CommunityService { return $this->services()->community(); }
     /** Optional per-query timeout for a separate facade; reaching this deadline alone preserves the connection. */
     public function profile(?float $queryTimeoutSeconds=null):\MVO\Service\ProfileService { return $this->services($queryTimeoutSeconds)->profile(); }
+    public function accountLimits():\MVO\Service\AccountLimitsService{return $this->services()->accountLimits();}
     public function privacy():\MVO\Service\PrivacyService { return $this->services()->privacy(); }
     /** Optional per-query timeout for a separate facade; reaching this deadline alone preserves the connection. */
     public function business(?float $queryTimeoutSeconds=null):\MVO\Service\BusinessService { return $this->services($queryTimeoutSeconds)->business(); }
@@ -1116,7 +1117,7 @@ final class WaClient
             $salt=$this->appStateData->getSetting('NctSaltSync')['salt']??null;
             if(is_string($salt))$this->messages->privacyTokens()->handleNctSaltSync($salt);
             $this->appState=new AppStateService($signalStore,
-                $query,
+                static fn(BinaryNode $node,float $timeout):BinaryNode=>$query($node,$timeout,true),
                 function(string $event,array $payload)use($generation):void { if($generation===$this->connectionGeneration)$this->appStateEvent($event,$payload); },
                 function(array $descriptor)use($generation,$mediaTransfer):string{$this->assertConnection($generation);$bytes=$mediaTransfer->download($descriptor);$this->assertConnection($generation);return $bytes;},
                 function(string $sender):bool { return self::sameUser($sender,$this->credentials['meJid'] ?? '') || self::sameUser($sender,$this->credentials['meLid'] ?? ''); },
@@ -1467,6 +1468,12 @@ final class WaClient
         if (!$this->isRunning() || $generation!==$this->connectionGeneration) return true;
         foreach ($otherEntries as $entry) {
             $event=$entry['event']; $payload=$entry['data'];
+            $identityEvent=in_array($event,['contact_number_changed','contact_username_changed'],true);
+            $identityKey=$identityEvent?hash('sha256',$event."\0".($payload['stanzaId']??'')):null;
+            if($identityKey!==null&&$this->stateStore?->get('identity-event-seen',$identityKey)!==null)continue;
+            if($event==='group'&&preg_match('/^[0-9]+(?:-[0-9]+)?@g\.us$/D',$payload['groupJid']??'')===1&&$this->stateStore!==null){
+                (new IdentityService($this->stateStore))->observeParticipants($payload['participants']??$payload['requests']??[]);
+            }
             if($event==='mex_notification'&&($payload['kind']??null)==='lid_change'){
                 if($this->stateStore===null||!$this->isRegistered())continue;
                 try{
@@ -1474,6 +1481,7 @@ final class WaClient
                 }catch(\UnexpectedValueException){$this->emit('service_error',['operation'=>'identity.lid_change','reason'=>'identity_conflict','message'=>'Identity transition rejected']);continue;}
             }
             $this->emit($event,$payload);
+            if($identityKey!==null&&$generation===$this->connectionGeneration&&$this->running)$this->stateStore?->set('identity-event-seen',$identityKey,(string)time());
             if (!$this->running || $generation!==$this->connectionGeneration) return true;
         }
         if ($newsletter) {

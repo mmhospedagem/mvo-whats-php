@@ -125,3 +125,11 @@ As publicações são protobuf plaintext, conforme o protocolo público de canai
 Os testes locais usam fixtures de IQ/stanza do projeto de referência, incluem recusas, conflitos de versão, falhas individuais, envelopes plaintext, ACK incorreto, vetores criptográficos, validação e contadores offline. Isso verifica serialização e estado sem executar alterações na conta do usuário. Testes de autorização/permissões e disponibilidade do produto dependem da conta e do servidor real.
 
 Mobile primary/registro de número, companion hosting, Shortcake/passkeys e chamadas VoIP/RTP não são implementados por estes serviços. Não são substituídos por sucesso simulado.
+
+## Diagnóstico de restrições da conta
+
+```php
+$limits = $client->accountLimits()->query();
+```
+
+A consulta usa a sessão conectada e duas operações MEX somente de leitura. O resultado contém `availability` (`available`, `partial` ou `unavailable`), `newChat`, `reachout`, `queriedAt` e erros por operação. Cotas zero são preservadas; dados ausentes ficam `null`. `sendPermissionInferred` é sempre `false`: ausência de restrição informada não garante autorização de envio nem uma conta sem limites. O diagnóstico não envia mensagens, não remove bloqueios e não substitui os controles de entrega.

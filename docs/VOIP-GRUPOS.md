@@ -98,3 +98,7 @@ Se `sframe` e `sframeRx` estiverem ambos ativos, envio e recepção de PT119/rea
 Além dos eventos individuais, estão disponíveis `voip_group_roster`, `voip_group_key_rotated`, `voip_group_participant_left`, `voip_group_media_ready`, `voip_group_media_packet`, `voip_video_state`, `voip_video_upgrade`, `voip_screen_share`, `voip_hand_raised`, `voip_mute_requested`, `voip_participant_mute`, `voip_app_data` e `voip_media_error`. Chaves SRTP/Signal não aparecem nos eventos ou em `getCall()`. `relayDescriptors()` contém credenciais de relay e não deve ser publicado.
 
 O protocolo de referência consultado não fornece uma operação pública confiável de expulsar outro participante ou adicionar arbitrariamente participantes a uma chamada já em andamento. Por isso esta API oferece os participantes da oferta inicial, composição recebida e saída própria. `peer_state/invisible` não foi reutilizado como uma falsa operação de kick. A captura/produção de frames, a reprodução no dispositivo e a política da interface pertencem à aplicação. A aceitação por contas e aplicativos WhatsApp reais precisa ser validada separadamente.
+
+## Metadados opcionais de identidade
+
+Participantes de um roster podem incluir `username` e `phoneNumber` (`user_pn` no protocolo), quando válidos. O nome de usuário não aceita uma chave de contato anexada. Ofertas recebidas podem incluir `callerUsername`; o JID do grupo também pode vir de `group_info`. Esses campos são descritivos e não alteram os participantes autorizados, as chaves ou a aceitação da chamada.

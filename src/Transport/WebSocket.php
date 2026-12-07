@@ -242,6 +242,7 @@ class WebSocket
         $offset = 0;
         $deadline = microtime(true) + $this->timeoutSeconds;
         while ($offset < strlen($bytes)) {
+            if(microtime(true)>=$deadline)throw new \RuntimeException('WebSocket write timed out');
             $written = @fwrite($this->stream, substr($bytes, $offset));
             if ($written === false || feof($this->stream)) throw new \RuntimeException('WebSocket write failed');
             $offset += $written;

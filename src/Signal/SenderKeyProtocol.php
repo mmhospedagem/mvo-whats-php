@@ -102,12 +102,12 @@ final class SenderKeyProtocol
         return $this->store->transaction(function () use ($key, $parsed):string {
             $states = $this->load($key); $index = null;
             foreach ($states as $candidate=>$state) if ($state['id'] === $parsed['id']) { $index = $candidate; break; }
-            if ($index === null) throw new \UnexpectedValueException('Sender key not found for this group/sender/key ID');
+            if ($index === null) throw new SignalDecryptionException('Sender key not found for this group/sender/key ID',SignalDecryptionException::NO_SESSION);
             $state = $states[$index];
-            if (!XEdDsa::verify(SignalState::rawPublicKey($state['public']), $parsed['body'], $parsed['signature'])) throw new \UnexpectedValueException('Invalid sender key signature');
+            if (!XEdDsa::verify(SignalState::rawPublicKey($state['public']), $parsed['body'], $parsed['signature'])) throw new SignalDecryptionException('Invalid sender key signature',SignalDecryptionException::INVALID_SIGNATURE);
             [$updated,$seed] = self::select($state, $parsed['iteration']);
             $plaintext = openssl_decrypt($parsed['ciphertext'], 'aes-256-cbc', substr($seed, 16, 32), OPENSSL_RAW_DATA, substr($seed, 0, 16));
-            if ($plaintext === false) throw new \UnexpectedValueException('Invalid sender key ciphertext padding');
+            if ($plaintext === false) throw new SignalDecryptionException('Invalid sender key ciphertext padding',SignalDecryptionException::INVALID_MESSAGE);
             $states[$index] = $updated; $this->save($key, $states);
             return $plaintext;
         });
@@ -128,7 +128,7 @@ final class SenderKeyProtocol
     {
         if ($iteration >= 0xffffffff) throw new \UnexpectedValueException('Sender key iteration exhausted');
         $delta = $iteration-$state['iteration'];
-        if ($delta > self::MAX_FUTURE) throw new \UnexpectedValueException('Sender key message is too far in future');
+        if ($delta > self::MAX_FUTURE) throw new SignalDecryptionException('Sender key message is too far in future',SignalDecryptionException::FUTURE_MESSAGE);
         if ($delta < 0) {
             $seed = $state['unused'][$iteration] ?? null;
             if ($seed === null) throw new \UnexpectedValueException('Sender key message iteration is stale or replayed');

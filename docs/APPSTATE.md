@@ -68,3 +68,7 @@ $state = new AppStateService(
 Não há geração artificial de chaves para uma sessão companion: o aparelho principal precisa compartilhar suas chaves reais. As verificações locais usam vetor independente produzido com Python `cryptography`, testes de adulteração, troca de chaves, snapshots, substituição/remoção de registros, paginação e recuperação de resposta perdida. Os testes não substituem a validação de cada ação contra a conta conectada.
 
 Projeto de referência: `caeace8d03cd22f24f224c4063edc537522ef936`, `src/appstate`, `src/client/coordinators/WaAppStateMutationCoordinator.ts` e `spec/appstate/index.js`.
+
+## Pausa solicitada pelo servidor
+
+Respostas 429 com `backoff` válido suspendem somente as coleções envolvidas até o prazo informado. O prazo é persistido por sessão, inclusive após reconectar. As mutações continuam na fila; outras coleções podem sincronizar. `sync()` retorna `state: rate_limited`, `retryAt` e `retryAfterSeconds`; `backoffStatus()` lista as pausas ativas. Não force repetidamente `flushMutations()` durante esse intervalo. Uma nova instância do serviço conserva o prazo, mas é o loop da aplicação que executa a próxima tentativa. A validação criptográfica dos patches permanece obrigatória.

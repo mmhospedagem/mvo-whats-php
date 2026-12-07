@@ -252,3 +252,9 @@ FFmpeg/ffprobe são opcionais e precisam existir no caminho configurado. O Compo
 `newsletter()->send($jid, ['type'=>'image', 'media'=>['path'=>$path]])` faz upload plaintext no endpoint próprio de canais. PTV e packs de figurinhas também usam esses endpoints; packs contêm ZIP/tray icon e não herdam a chave/thumbnail cifrada de conversas. `downloadNewsletterMedia($message, $destination)` verifica o SHA-256 do arquivo público antes de gravar. Mídia cifrada de chats não pode ser reutilizada como descritor de canal.
 
 Para arquivos diretos expirados, veja [RECUPERACAO-MIDIA.md](RECUPERACAO-MIDIA.md): eventos com ID/chat permitem solicitar novo directPath ao primário e repetir o download uma vez, preservando a verificação dos hashes originais.
+
+## Falhas de integridade e diagnóstico de upload
+
+`MediaIntegrityException`, subtipo de `UnexpectedValueException`, encerra o download ao detectar hash, MAC ou padding inválido. Isso vale para download em memória e streaming; um arquivo de destino existente é preservado. Uma falha HTTP transitória ainda pode usar outro host.
+
+Uma falha HTTP de upload inclui uma `MediaUploadException` na cadeia de exceções, com `httpStatus`, `host`, `serverCode` numérico quando disponível, `responseKind`, `responseBytes` e `bodyTruncated`. A inspeção JSON se limita a 1024 bytes; texto livre e URLs do servidor não entram no diagnóstico. O limite de resposta HTTP continua separado e finito. Essas informações não confirmam publicação de uma mensagem.

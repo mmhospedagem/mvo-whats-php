@@ -107,7 +107,7 @@ final class SignalProtocol
         $jid = self::address($jid);
         return $this->store->transaction(function() use ($jid,$plaintext): array {
             $session = $this->store->getSession($jid);
-            if ($session === null) throw new \UnexpectedValueException('Signal session not found for '.$jid);
+            if ($session === null) throw new SignalDecryptionException('Signal session not found for '.$jid,SignalDecryptionException::NO_SESSION);
             $this->verifyLocalIdentity($session);
             $this->store->trustIdentity($jid,$session['remoteIdentity']);
             [$updated,$encrypted] = SignalRatchet::encrypt($session,$plaintext);
@@ -135,13 +135,13 @@ final class SignalProtocol
                     $signed=$this->signed;
                     if ($parsed['signedPreKeyId'] !== $this->signedPreKeyId) {
                         $saved=$this->store->get('signal-local-signed-prekeys',$this->signedKeyAddress($parsed['signedPreKeyId']));
-                        if($saved===null)throw new \UnexpectedValueException('Signal signed prekey not found');$record=BinaryData::decode($saved);
+                        if($saved===null)throw new SignalDecryptionException('Signal signed prekey not found',SignalDecryptionException::INVALID_KEY);$record=BinaryData::decode($saved);
                         if(!is_array($record)||!is_string($record['signature'] ?? null))throw new \UnexpectedValueException('Invalid retained signed prekey');
                         $signed=self::credentialPair($record);
                         if(!XEdDsa::verify(SignalState::rawPublicKey($this->identity['public']),$signed['public'],$record['signature']))throw new \UnexpectedValueException('Retained signed prekey belongs to another identity');
                     }
                     $oneTime = $parsed['preKeyId'] === null ? null : $this->store->getPreKey($parsed['preKeyId']);
-                    if ($parsed['preKeyId'] !== null && $oneTime === null) throw new \UnexpectedValueException('Signal one-time prekey not found');
+                    if ($parsed['preKeyId'] !== null && $oneTime === null) throw new SignalDecryptionException('Signal one-time prekey not found',SignalDecryptionException::INVALID_KEY_ID);
                     $secret = str_repeat("\xff",32)
                         .Crypto::x25519($signed['private'],SignalState::rawPublicKey($parsed['identityKey']))
                         .Crypto::x25519($this->identity['private'],SignalState::rawPublicKey($parsed['baseKey']))
@@ -160,7 +160,7 @@ final class SignalProtocol
                 }
                 [$updated,$plaintext] = SignalRatchet::decrypt($session,$parsed);
             } else {
-                if ($current === null) throw new \UnexpectedValueException('Signal session not found for '.$jid);
+                if ($current === null) throw new SignalDecryptionException('Signal session not found for '.$jid,SignalDecryptionException::NO_SESSION);
                 [$updated,$plaintext] = SignalRatchet::decryptWithFallback($current,$parsed);
             }
             $this->store->trustIdentity($jid,$updated['remoteIdentity']);

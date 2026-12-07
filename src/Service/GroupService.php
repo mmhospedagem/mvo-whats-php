@@ -25,6 +25,8 @@ final class GroupService
     public function createGroup(string $subject,array $participants,array $options=[]): array
     {
         if (trim($subject)==='') throw new \InvalidArgumentException('Group subject is required');
+        if(array_key_exists('createGeneralChat',$options)&&!is_bool($options['createGeneralChat']))throw new \InvalidArgumentException('createGeneralChat must be boolean');
+        if(($options['parent']??false)===true)$options+=['createGeneralChat'=>true];
         $children=$participants === [] ? [] : ServiceTransport::users($participants);
         if (isset($options['description'])) $children[]=new BinaryNode('description',['id'=>self::timestamp()],[new BinaryNode('body',[],(string)$options['description'])]);
         if (isset($options['linkedParentJid'])) $children[]=new BinaryNode('linked_parent',['jid'=>ServiceTransport::jid($options['linkedParentJid'],'g.us')]);
@@ -168,7 +170,11 @@ final class GroupService
     public function queryLinkedGroupsParticipants(string $jid): array { return self::parseParticipants($this->iq('linkedGroupsParticipants','get',$jid,[new BinaryNode('linked_groups_participants')])->child('linked_groups_participants')); }
     /**
      * @return list<array<string,string>> */
-    public function queryMembershipApprovalRequests(string $jid): array { return array_map(static fn(BinaryNode $n):array=>$n->attrs,ServiceTransport::children($this->iq('membershipRequests','get',$jid,[new BinaryNode('membership_approval_requests')])->child('membership_approval_requests'),'membership_approval_request')); }
+    public function queryMembershipApprovalRequests(string $jid): array
+    {
+        $rows=array_map(static fn(BinaryNode $n):array=>$n->attrs,ServiceTransport::children($this->iq('membershipRequests','get',$jid,[new BinaryNode('membership_approval_requests')])->child('membership_approval_requests'),'membership_approval_request'));
+        $this->transport->observeParticipantIdentities($rows);return $rows;
+    }
     /**
      * @param list<string> $jids
      * @return list<array<string,mixed>> */

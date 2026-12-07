@@ -21,7 +21,8 @@ final class IncomingEvents
         if($node->tag==='message' && str_ends_with($node->attrs['from'] ?? '','@newsletter')) return self::newsletter($node);
         if($node->tag!=='notification') return [];
         $type=$node->attrs['type'] ?? '';$events=[];
-        if($type==='w:gp2') { foreach(ServiceTransport::children($node) as $action) $events[]=['event'=>'group','data'=>self::group($node,$action)]; }
+        if($type==='contacts'){$change=IdentityEvents::numberChange($node);if($change!==null)$events[]=['event'=>'contact_number_changed','data'=>$base+$change];}
+        elseif($type==='w:gp2') { foreach(ServiceTransport::children($node) as $action) $events[]=['event'=>'group','data'=>self::group($node,$action)]; }
         elseif($type==='picture') { foreach(ServiceTransport::children($node) as $a) if(in_array($a->tag,['set','delete','request','set_avatar'],true)) $events[]=['event'=>'picture','data'=>$base+['action'=>$a->tag,'targetJid'=>$a->attrs['jid'] ?? null,'authorJid'=>$a->attrs['author'] ?? null,'pictureId'=>$a->tag==='set' ? self::int($a->attrs['id'] ?? null) : null,'contactHash'=>$a->attrs['hash'] ?? null]]; }
         elseif($type==='account_sync') {
             $u=$node->child('username'); if($u!==null) $events[]=['event'=>'own_username','data'=>$base+['kind'=>($u->attrs['action'] ?? '')==='modify' ? 'modify' : (isset($u->attrs['username']) ? 'set' : 'delete'),'username'=>($u->attrs['action'] ?? '')==='modify' ? null : (isset($u->attrs['username']) ? ltrim($u->attrs['username'],'@') : null)]];
@@ -42,6 +43,7 @@ final class IncomingEvents
                         $identity=['kind'=>'lid_change','oldLidJid'=>$old,'newLidJid'=>$new];
                     }
                     $events[]=['event'=>'mex_notification','data'=>$base+['operationName'=>$operation,'data'=>$j['data'] ?? null,'errors'=>$j['errors'] ?? []]+($identity??[])];
+                    if(empty($j['errors'])&&is_array($j['data']??null)&&($change=IdentityEvents::usernameChange($node,$j['data']))!==null)$events[]=['event'=>'contact_username_changed','data'=>$base+$change];
                     if(empty($j['errors'])&&is_string($operation)&&is_array($j['data']??null))$events=[...$events,...self::channelNotification($node,$operation,$j['data'])];
                 } catch(\JsonException|\UnexpectedValueException|\LengthException $e) { $events[]=['event'=>'service_error','data'=>$base+['operation'=>'mex_notification','message'=>'Invalid MEX notification payload']]; }
             }
@@ -95,12 +97,13 @@ final class IncomingEvents
         ])]];
     }
     /** @return array<string,mixed> */
-    private static function base(BinaryNode $node): array { return ['rawNode'=>$node,'stanzaId'=>$node->attrs['id'] ?? null,'chatJid'=>$node->attrs['from'] ?? null,'stanzaType'=>$node->attrs['type'] ?? null,'offline'=>isset($node->attrs['offline']),'timestampSeconds'=>self::int($node->attrs['t'] ?? null)]; }
+    private static function base(BinaryNode $node): array { $base=['rawNode'=>$node,'stanzaId'=>$node->attrs['id'] ?? null,'chatJid'=>$node->attrs['from'] ?? null,'stanzaType'=>$node->attrs['type'] ?? null,'offline'=>isset($node->attrs['offline']),'timestampSeconds'=>self::int($node->attrs['t'] ?? null)];if(($username=IdentityEvents::username($node->attrs['username']??null))!==null)$base['senderUsername']=$username;return $base; }
     private static function int(?string $value): ?int { if($value===null || !ctype_digit($value) || strlen($value)>18) return null;return (int)$value; }
     /** @return array<string,mixed> */
     private static function group(BinaryNode $node,BinaryNode $action): array
     {
         $d=self::base($node)+['groupJid'=>$node->attrs['from'] ?? null,'authorJid'=>$node->attrs['participant'] ?? null,'action'=>$action->tag,'attrs'=>$action->attrs,'node'=>$action];$tag=$action->tag;
+        if(($username=IdentityEvents::username($node->attrs['participant_username']??null))!==null)$d['authorUsername']=$username;
         if(in_array($tag,['add','remove','promote','demote','modify','revoke','linked_group_promote','linked_group_demote','revoked_membership_requests'],true)) $d['participants']=GroupService::parseParticipants($action);
         $toggles=['locked'=>['restrict',true],'unlocked'=>['restrict',false],'announcement'=>['announce',true],'not_announcement'=>['announce',false],'no_frequently_forwarded'=>['no_frequently_forwarded',true],'frequently_forwarded_ok'=>['no_frequently_forwarded',false],'suspended'=>['suspend',true],'unsuspended'=>['suspend',false],'group_history'=>['group_history',true],'no_group_history'=>['group_history',false],'allow_non_admin_sub_group_creation'=>['allow_non_admin_sub_group_creation',true],'not_allow_non_admin_sub_group_creation'=>['allow_non_admin_sub_group_creation',false],'allow_admin_reports'=>['allow_admin_reports',true],'not_allow_admin_reports'=>['allow_admin_reports',false]];
         if(isset($toggles[$tag])) { [$d['action'],$d['enabled']]=$toggles[$tag]; }
@@ -111,6 +114,12 @@ final class IncomingEvents
         elseif($tag==='membership_approval_mode') $d['enabled']=$action->child('group_join')?->attrs['state']==='on';
         elseif($tag==='link' || $tag==='unlink') { $d['linkedGroups']=array_map(static fn(BinaryNode $n):array=>GroupService::metadata($n),ServiceTransport::children($action,'group'));$d['mode']=$action->attrs[$tag.'_type'] ?? null;$d['unlinkReason']=$action->attrs['unlink_reason'] ?? null; }
         elseif($tag==='membership_approval_requests') $d['requests']=array_map(static fn(BinaryNode $n):array=>$n->attrs,ServiceTransport::children($action,'membership_approval_request'));
+        elseif(in_array($tag,['created_membership_requests','deleted_membership_requests','revoked_membership_requests'],true)){
+            $d['action']=$tag==='created_membership_requests'?'membership_requests_created':'membership_requests_revoked';$d['requests']=[];
+            foreach(ServiceTransport::children($action)as$child)if(in_array($child->tag,['participant','membership_approval_request'],true)){$rows=GroupService::parseParticipants(new BinaryNode('group',[],[new BinaryNode('participant',$child->attrs)]));if($rows!==[])$d['requests'][]=$rows[0];}
+            if($d['requests']===[]&&isset($node->attrs['participant']))$d['requests']=GroupService::parseParticipants(new BinaryNode('group',[],[new BinaryNode('participant',['jid'=>$node->attrs['participant']]+(isset($node->attrs['participant_pn'])?['phone_number'=>$node->attrs['participant_pn']]:[]))]));
+            $d['participants']=$d['requests'];if(isset($action->attrs['request_method']))$d['requestMethod']=$action->attrs['request_method'];
+        }
         elseif($tag==='membership_requests_action') {
             $d['requests']=[];foreach(ServiceTransport::children($action) as $change) $d['requests'][]=['action'=>$change->tag,'participants'=>GroupService::parseParticipants($change),'node'=>$change];
         }

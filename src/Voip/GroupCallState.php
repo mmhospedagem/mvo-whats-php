@@ -57,7 +57,7 @@ final class GroupCallState
             $nacked=isset($user->attrs['reason']) || isset($user->attrs['error']);
             foreach(is_array($user->content)?$user->content:[] as $device){if($device->tag!=='device')continue;$address=self::device($device->attrs['jid']??'');if(self::account($address)!==$jid)throw new \UnexpectedValueException('Group device does not belong to its participant');if(in_array($address,$devices,true))throw new \UnexpectedValueException('Duplicate group device');$devices[]=$address;if(isset($device->attrs['pid']))$pids[$address]=self::integer($device->attrs['pid'],'participant media ID');}
             if(count($devices)>5 || ($user->tag==='user' && ((!$nacked && $devices===[]) || ($nacked && $devices!==[]))))throw new \UnexpectedValueException('Group participant device count invalid');
-            $records[]=self::participant(['jid'=>$jid,'devices'=>$devices,'devicePids'=>$pids,'state'=>$user->attrs['state']??null,'nacked'=>$nacked,'tosNotAccepted'=>self::flag($user->attrs['tos_not_accepted']??null),'rekey'=>self::flag($user->attrs['rekey']??null),'transactionId'=>isset($user->attrs['transaction-id'])?self::integer($user->attrs['transaction-id'],'participant transaction ID'):null]);
+            $records[]=self::participant(['jid'=>$jid,'username'=>$user->attrs['username']??null,'phoneNumber'=>$user->attrs['user_pn']??null,'devices'=>$devices,'devicePids'=>$pids,'state'=>$user->attrs['state']??null,'nacked'=>$nacked,'tosNotAccepted'=>self::flag($user->attrs['tos_not_accepted']??null),'rekey'=>self::flag($user->attrs['rekey']??null),'transactionId'=>isset($user->attrs['transaction-id'])?self::integer($user->attrs['transaction-id'],'participant transaction ID'):null]);
             if(count($records)>256)throw new \LengthException('Group roster exceeds 256 participants');
         }
         return $records;
@@ -81,7 +81,10 @@ final class GroupCallState
         foreach($record['devices'] as $device){if(!is_string($device))throw new \InvalidArgumentException('Invalid group device');$device=self::device($device);if(self::account($device)!==$jid)throw new \InvalidArgumentException('Mixed group account devices');$devices[]=$device;}
         if(count($devices)>5)throw new \LengthException('A group participant can have at most five devices');
         usort($devices,static fn($a,$b)=>Jid::parse($a)->device<=>Jid::parse($b)->device);
-        return ['jid'=>$jid,'devices'=>array_values(array_unique($devices)),'devicePids'=>$record['devicePids']??[],'state'=>$record['state']??null,'nacked'=>($record['nacked']??false)===true,'tosNotAccepted'=>($record['tosNotAccepted']??false)===true,'rekey'=>($record['rekey']??false)===true,'transactionId'=>$record['transactionId']??null];
+        $result=['jid'=>$jid,'devices'=>array_values(array_unique($devices)),'devicePids'=>$record['devicePids']??[],'state'=>$record['state']??null,'nacked'=>($record['nacked']??false)===true,'tosNotAccepted'=>($record['tosNotAccepted']??false)===true,'rekey'=>($record['rekey']??false)===true,'transactionId'=>$record['transactionId']??null];
+        if(($username=\MVO\Service\IdentityEvents::username($record['username']??null))!==null)$result['username']=$username;
+        if(is_string($record['phoneNumber']??null))try{$pn=Jid::parse($record['phoneNumber']);if($pn->server==='s.whatsapp.net'&&$pn->device===0&&ctype_digit($pn->user))$result['phoneNumber']=$pn->bare();}catch(\InvalidArgumentException){}
+        return $result;
     }
     /** @param array<string,mixed> $record */
     private static function leaving(array $record):bool { return $record['nacked'] || in_array($record['state'],['terminated','invalid','rejected','timedout','cancel_offer'],true); }

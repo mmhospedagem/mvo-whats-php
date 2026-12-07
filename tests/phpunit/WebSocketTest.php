@@ -25,7 +25,7 @@ final class WebSocketTest extends TestCase
         $address = trim((string) fgets($this->pipes[1]));
         self::assertMatchesRegularExpression('/^127\.0\.0\.1:[0-9]+$/D', $address);
         if (str_starts_with($mode,'proxy-')) return $this->socket=new WebSocket('ws://peer.invalid/ws/chat',2.0,proxy:($mode==='proxy-http' ? 'http' : 'socks5h').'://test:pass@'.$address);
-        return $this->socket = new WebSocket('ws://' . $address . '/ws/chat', 2.0);
+        return $this->socket = new WebSocket('ws://' . $address . '/ws/chat', $mode==='write-stall'?0.25:2.0);
     }
 
     protected function tearDown(): void
@@ -64,6 +64,17 @@ final class WebSocketTest extends TestCase
         self::assertSame(str_repeat('r', 70000), $socket->receive(2));
         $result = json_decode((string) fgets($this->pipes[1]), true, 32, JSON_THROW_ON_ERROR);
         self::assertSame(['length' => 70000, 'masked' => true], $result);
+    }
+
+    public function testNonReadingPeerCannotHoldAWriteBeyondItsDeadline():void
+    {
+        $socket=$this->peer('write-stall');$socket->connect();$started=microtime(true);
+        $failure=null;try{for($i=0;$i<64;++$i)$socket->send(str_repeat('w',16000000));}catch(\RuntimeException $error){$failure=$error;}
+        self::assertNotNull($failure,'Non-reading peer must eventually exhaust the socket buffer');self::assertStringContainsString('timed out',$failure->getMessage());self::assertFalse($socket->isConnected());self::assertLessThan(3.0,microtime(true)-$started);
+    }
+    public function testPeerEofDuringUpgradeLeavesNoConnectedSocket():void
+    {
+        $socket=$this->peer('upgrade-eof');try{$socket->connect();self::fail('Incomplete upgrade accepted');}catch(\RuntimeException){self::assertFalse($socket->isConnected());}$socket->close();$socket->close();self::assertFalse($socket->isConnected());
     }
 
     public function testIdleTimeoutKeepsConnectionOpen(): void
