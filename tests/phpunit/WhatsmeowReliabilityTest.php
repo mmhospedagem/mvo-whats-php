@@ -36,7 +36,7 @@ final class WhatsmeowReliabilityTest extends TestCase
             self::assertSame('rate_limited',$s->sync(['regular_low'])['collections'][0]['state']);$s->sync(['regular_low']);self::assertSame(1,$calls);self::assertSame('regular_low',$s->backoffStatus()[0]['collection']);self::assertCount(1,$s->backoffStatus());
         }finally{$store->close();}
     }
-    public static function corruption():iterable{yield 'encrypted hash'=>['encrypted'];yield 'MAC'=>['mac'];yield 'plaintext hash'=>['plain'];yield 'plaintext length'=>['length'];}
+    public static function corruption():iterable{yield 'encrypted hash'=>['encrypted'];yield 'MAC'=>['mac'];yield 'plaintext hash'=>['plain'];yield 'plaintext length'=>['length'];yield 'truncated ciphertext'=>['truncated'];}
     #[DataProvider('corruption')]
     public function testIntegrityFailureStopsFailoverAndPreservesExistingFile(string $mode):void
     {
@@ -44,6 +44,7 @@ final class WhatsmeowReliabilityTest extends TestCase
         if($mode==='encrypted')$descriptor['fileEncSha256']=str_repeat('x',32);
         elseif($mode==='plain')$descriptor['fileSha256']=str_repeat('x',32);
         elseif($mode==='length')$descriptor['fileLength']=strlen('PRIVATE_MEDIA')+1;
+        elseif($mode==='truncated')$body=substr($body,0,-1);
         else $body[strlen($body)-1]=$body[strlen($body)-1]^"\x01";
         $calls=0;$media=new MediaTransfer(static fn():never=>throw new \LogicException('No upload expected'),static function()use(&$calls,$body):array{++$calls;return ['status'=>200,'body'=>$body];});
         $path=tempnam(sys_get_temp_dir(),'mvo-integrity-');file_put_contents($path,'KEEP_EXISTING');

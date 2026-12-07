@@ -255,6 +255,6 @@ Para arquivos diretos expirados, veja [RECUPERACAO-MIDIA.md](RECUPERACAO-MIDIA.m
 
 ## Falhas de integridade e diagnóstico de upload
 
-`MediaIntegrityException`, subtipo de `UnexpectedValueException`, encerra o download ao detectar hash, MAC ou padding inválido. Isso vale para download em memória e streaming; um arquivo de destino existente é preservado. Uma falha HTTP transitória ainda pode usar outro host.
+`MediaIntegrityException`, subtipo de `UnexpectedValueException`, encerra o download ao detectar hash, MAC, tamanho ou padding inválido. Isso vale para download em memória e streaming; um arquivo de destino existente é preservado. Uma falha HTTP transitória ainda pode usar outro host.
 
 Uma falha HTTP de upload inclui uma `MediaUploadException` na cadeia de exceções, com `httpStatus`, `host`, `serverCode` numérico quando disponível, `responseKind`, `responseBytes` e `bodyTruncated`. A inspeção JSON se limita a 1024 bytes; texto livre e URLs do servidor não entram no diagnóstico. O limite de resposta HTTP continua separado e finito. Essas informações não confirmam publicação de uma mensagem.

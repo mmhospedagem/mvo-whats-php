@@ -49,7 +49,7 @@ final class StreamMediaCrypto
         if (isset($descriptor['fileLength']) && (!is_int($descriptor['fileLength']) || $descriptor['fileLength']<0 || $descriptor['fileLength']>$maxBytes)) throw new \LengthException('Invalid media length');
         if (fseek($source,0,SEEK_END)!==0) throw new \RuntimeException('Cannot seek media stream');
         $total=ftell($source);
-        if ($total===false || $total<26 || ($total-10)%16!==0 || $total>$maxBytes+26) throw new \UnexpectedValueException('Invalid encrypted media length');
+        if ($total===false || $total<26 || ($total-10)%16!==0 || $total>$maxBytes+26) throw new MediaIntegrityException('Invalid encrypted media length');
         $cipherLength=$total-10; rewind($source); $encHash=hash_init('sha256'); $mac=hash_init('sha256',HASH_HMAC,$keys['macKey']); hash_update($mac,$keys['iv']);
         $remaining=$cipherLength;
         while ($remaining>0) { $chunk=self::read($source,min(65536,$remaining)); $remaining-=strlen($chunk); hash_update($mac,$chunk); hash_update($encHash,$chunk); }

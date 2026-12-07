@@ -28,7 +28,7 @@ final class MediaCrypto
     }
     public static function decrypt(string $body, string $type, string $key, ?string $fileSha256 = null, ?string $fileEncSha256 = null): string {
         $k = self::deriveKeys($type,$key); $length = strlen($body)-10;
-        if ($length < 16 || $length % 16 !== 0) throw new \UnexpectedValueException('Invalid media length');
+        if ($length < 16 || $length % 16 !== 0) throw new MediaIntegrityException('Invalid media length');
         if ($fileEncSha256 !== null && !hash_equals($fileEncSha256,Crypto::sha256($body))) throw new MediaIntegrityException('Encrypted hash mismatch');
         $cipher = substr($body,0,-10); $mac = substr($body,-10);
         if (!hash_equals(substr(Crypto::hmac($k['macKey'],$k['iv'].$cipher),0,10),$mac)) throw new MediaIntegrityException('Media MAC mismatch');
