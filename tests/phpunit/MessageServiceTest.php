@@ -737,7 +737,7 @@ final class MessageServiceTest extends TestCase
         self::assertSame('reaction',$nodes[1]->attrs['type']);
         self::assertSame('hide',$nodes[1]->child('participants')->content[0]->child('enc')->attrs['decrypt-fail']);
         self::assertSame('1',$nodes[3]->attrs['edit']);
-        self::assertSame('single_select',$nodes[4]->child('biz')->child('list')->attrs['type']);
+        self::assertSame('product_list',$nodes[4]->child('biz')->child('list')->attrs['type']);
     }
 
     public function testNativeButtonsFanoutCopiesContextToOwnDevicesAndPersistsExactBusinessEnvelope():void

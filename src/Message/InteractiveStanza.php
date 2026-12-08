@@ -17,8 +17,9 @@ final class InteractiveStanza
      * @param array<string,mixed> $message WAProto.Message, before per-device encryption.
      * @return array{attrs:array<string,string>,nodes:list<BinaryNode>}
      */
-    public static function build(array $message, int $timestampSeconds, bool $isPrimary=false): array
+    public static function build(array $message, int $timestampSeconds, bool $isPrimary=false, string $listCompanionMode='compatibility'): array
     {
+        if(!in_array($listCompanionMode,['compatibility','by-type'],true))throw new \InvalidArgumentException('Invalid list companion mode');
         $message = ContentDecoder::unwrap($message)['message'];
         $buttonType = self::buttonType($message);
         $attrs = isset($message['interactiveMessage']) ? ['device_fanout'=>'false'] : [];
@@ -67,7 +68,10 @@ final class InteractiveStanza
             $biz = new BinaryNode('biz', $businessAttrs, [self::flow('9','mixed')]);
         } elseif (isset($message['listMessage'])) {
             $listType=$message['listMessage']['listType']??null;
-            $biz = new BinaryNode('biz', [], [new BinaryNode('list', ['type'=>in_array($listType,[2,'PRODUCT_LIST'],true)?'product_list':'single_select','v'=>'2'])]);
+            // Linked sessions reject single_select companions with 405 even for listType=1.
+            // The established product_list envelope has real delivered/read receipts.
+            $type=$listCompanionMode==='by-type'&&!in_array($listType,[2,'PRODUCT_LIST'],true)?'single_select':'product_list';
+            $biz = new BinaryNode('biz', [], [new BinaryNode('list', ['type'=>$type,'v'=>'2'])]);
         } else {
             // Response companions retain an empty child content list for their response subtype.
             $biz = new BinaryNode('biz', [], [new BinaryNode($buttonType, [], [])]);

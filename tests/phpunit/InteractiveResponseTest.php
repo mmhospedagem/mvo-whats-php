@@ -50,7 +50,7 @@ final class InteractiveResponseTest extends TestCase
     public function testListEnumsAndDefaultProduceTheCorrectCompanionWithoutChangingThePayload():void
     {
         foreach([1=>'single_select',2=>'product_list','SINGLE_SELECT'=>'single_select','PRODUCT_LIST'=>'product_list',0=>'single_select'] as $listType=>$expected){
-            $message=['listMessage'=>['listType'=>$listType]];$built=ContentBuilder::build(['type'=>'raw','message'=>$message],'123@lid');
+            $message=['listMessage'=>['listType'=>$listType]];$built=ContentBuilder::build(['type'=>'raw','message'=>$message],'123@lid',['listCompanionMode'=>'by-type']);
             self::assertSame($expected,$built['companionNodes'][0]->child('list')->attrs['type']);self::assertSame($message,$built['proto']);
         }
     }

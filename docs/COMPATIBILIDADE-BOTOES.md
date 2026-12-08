@@ -86,7 +86,7 @@ A confirmação de exibição cobre a combinação final descrita acima. Os enve
 
 ## Listas, respostas e botões estruturados
 
-A revisão adapta os pontos úteis do [Baileys PR #3031](https://github.com/WhiskeySockets/Baileys/pull/3031), fixados no commit `1c7724d094f1584537c1ebaad99853b588a03a10`. Listas `SINGLE_SELECT`/1 recebem `biz/list.type=single_select`; `PRODUCT_LIST`/2 recebe `product_list`. Respostas com `interactiveResponseMessage.nativeFlowResponseMessage.name` também recebem `enc.native_flow_name`, inclusive nos retries autorizados para um aparelho específico. O retry mantém companions e ciphertext preparado quando o resultado é incerto.
+A revisão adapta os pontos úteis do [Baileys PR #3031](https://github.com/WhiskeySockets/Baileys/pull/3031), fixados no commit `1c7724d094f1584537c1ebaad99853b588a03a10`. O mapeamento de listas por tipo está disponível somente por opção explícita `listCompanionMode=by-type`: `SINGLE_SELECT`/1 usa `single_select`, `PRODUCT_LIST`/2 usa `product_list`. O envio padrão preserva `product_list` no companion por compatibilidade com sessões QR, sem mudar o `listType` do payload. Respostas com `interactiveResponseMessage.nativeFlowResponseMessage.name` também recebem `enc.native_flow_name`, inclusive nos retries autorizados para um aparelho específico. O retry mantém companions e ciphertext preparado quando o resultado é incerto.
 
 O envelope atual de botões/carrosséis e a omissão de versão forçada são preservados. Estas correções foram testadas por serialização e pares Signal locais; não constituem nova homologação visual em Web, Android ou iOS.
 
@@ -131,3 +131,9 @@ $client->on('message', function (array $event): void {
 ```
 
 `MessageCodec::decode()` inclui `interactiveResponse`. Eventos `message`, inclusive replays após falha do listener, e projeções de histórico recompõem o helper a partir do protobuf persistido; não gravam objetos JSON no codec binário de eventos. Os dados brutos permanecem disponíveis.
+
+## Compatibilidade de listas em sessões conectadas por QR
+
+Em 08/12/2026, a comparação dos registros de uma sessão real confirmou listas `listType=1` com companion `product_list` entregues/lidas e listas equivalentes com companion `single_select` recusadas pelo WhatsApp com código 405 após a atualização. O modo padrão foi restaurado para `compatibility`: o companion usa `type=product_list` e `v=2`; corpo, IDs, seções e `listType` original são preservados. Não é convertido para um menu de botões ou outro tipo de resposta.
+
+`ContentBuilder::build($content, $to, ['listCompanionMode' => 'by-type'])` e o quarto argumento de `InteractiveStanza::build($proto, $timestamp, $isPrimary, 'by-type')` permitem o mapeamento experimental por tipo. Esse opt-in precisa de homologação na conta de destino e não é o padrão da API. JSON/protobuf e testes Signal locais não detectam sozinhos a política de aceitação do servidor. Os comandos já recusados permanecem recusados; a correção não os reenvia automaticamente.
