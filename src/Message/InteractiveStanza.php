@@ -66,7 +66,8 @@ final class InteractiveStanza
             (is_array($interactive) && isset($interactive['carouselMessage']))) {
             $biz = new BinaryNode('biz', $businessAttrs, [self::flow('9','mixed')]);
         } elseif (isset($message['listMessage'])) {
-            $biz = new BinaryNode('biz', [], [new BinaryNode('list', ['type'=>'product_list','v'=>'2'])]);
+            $listType=$message['listMessage']['listType']??null;
+            $biz = new BinaryNode('biz', [], [new BinaryNode('list', ['type'=>in_array($listType,[2,'PRODUCT_LIST'],true)?'product_list':'single_select','v'=>'2'])]);
         } else {
             // Response companions retain an empty child content list for their response subtype.
             $biz = new BinaryNode('biz', [], [new BinaryNode($buttonType, [], [])]);

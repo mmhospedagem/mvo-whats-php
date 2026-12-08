@@ -116,6 +116,29 @@ final class RecipientRetryTrustTest extends TestCase
     private function retryErrors():array{return array_values(array_map(static fn(array $event):array=>$event[1],array_filter(
         $this->events,static fn(array $event):bool=>$event[0]==='message_error'&&($event[1]['reason']??'')==='recipient_retry_failed')));}
 
+    public function testNativeFlowNameSurvivesParticipantFanoutAndRecipientRetry():void {$this->assertNativeFlowRetry(false);}
+    public function testNativeFlowNameSurvivesRootEncryptionAndRecipientRetry():void {$this->assertNativeFlowRetry(true);}
+
+    private function assertNativeFlowRetry(bool $root):void
+    {
+        $service=$this->service();$message=['interactiveResponseMessage'=>['body'=>['text'=>'Chosen'],'nativeFlowResponseMessage'=>['name'=>'single_select','paramsJson'=>'{"id":"0"}','version'=>1]]];
+        $id=$service->sendMessage(self::REMOTE,['type'=>'raw','message'=>$message])['id'];
+        $record=json_decode($this->store->get('message-outbox',$id),true,32,JSON_THROW_ON_ERROR);$original=(new BinaryCodec())->decode(base64_decode($record['node']));
+        $enc=$original->child('participants')->child('to')->child('enc');self::assertSame('single_select',$enc->attrs['native_flow_name']);
+        if($root){
+            $children=[$enc];foreach($original->content as $child)if($child->tag!=='participants')$children[]=$child;
+            $record['node']=base64_encode((new BinaryCodec())->encode(new BinaryNode('message',$original->attrs,$children)));
+            $this->store->set('message-outbox',$id,json_encode($record,JSON_THROW_ON_ERROR));
+        }
+        $this->onRetry=function(BinaryNode $node):void{
+            $enc=$node->child('enc');self::assertSame('single_select',$enc->attrs['native_flow_name']);self::assertSame('native_flow_response',$enc->attrs['mediatype']);
+            $plain=MessageCodec::decode(MessageCodec::unpad($this->remoteSignal->decrypt(self::LOCAL,$enc->attrs['type'],$enc->content)));
+            self::assertSame('0',$plain['interactiveResponse']['id']);self::assertSame('single_select',$plain['proto']['interactiveResponseMessage']['nativeFlowResponseMessage']['name']);
+        };
+        $service->handleNode($this->request($id,1));$service->drainPending();self::assertCount(1,$this->retryWrites);self::assertSame([],$this->retryErrors());
+        self::assertNotNull((new BinaryCodec())->decode($this->retryWrites[0])->child('biz'));
+    }
+
     public function testChangedIdentityIsDurablyBlockedWithoutTrustMutationOrAddressLeak():void
     {
         $service=$this->service();$id=$service->sendText(self::REMOTE,'Synthetic trust test')['id'];

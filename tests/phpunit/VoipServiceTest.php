@@ -72,7 +72,10 @@ final class VoipServiceTest extends TestCase
             public function updateSubscriptions(array $selfSsrcs,array $peerSsrcs,?string $streamDescriptor=null,?string $rxSubscriptions=null):void{}
             public function metrics():array{return ['open'=>true,'allocated'=>true,'lastPongAt'=>0.0,'openedAt'=>0.0,'rttMs'=>null];}
         };$media->connectTransport($leg);$engine=$media->mediaEngine(new \MVO\Voip\OpusCodec(),['now'=>static fn()=>0.0]);$pcm=array_fill(0,960,0.1);
-        self::assertCount(1,$engine->sendAudioPcm($pcm));self::assertSame([],$engine->sendVideoAnnexB("\0\0\0\1\x65test",90000));$a->setVideoEnabled($id,true);self::assertCount(1,$engine->sendVideoAnnexB("\0\0\0\1\x65test",90000));
+        self::assertCount(1,$engine->sendAudioPcm($pcm));self::assertSame([],$engine->sendVideoAnnexB("\0\0\0\1\x65test",90000));$a->setVideoEnabled($id,true);
+        self::assertTrue($a->getCall($id)['videoSendHeld']);self::assertSame([],$engine->sendVideoAnnexB("\0\0\0\1\x65test",90000));
+        $a->handleNode(new BinaryNode('call',['from'=>'222:2@lid','id'=>'READY'],[new BinaryNode('mute_v2',['call-id'=>$id,'call-creator'=>'111:1@lid','mute-state'=>'0'])]));$this->clock+=0.151;$a->tick(false);
+        self::assertCount(1,$engine->sendVideoAnnexB("\0\0\0\1\x65test",90000));
         $rejectMute=true;try{$a->setMuted($id,true);self::fail('Failed signaling must throw');}catch(\RuntimeException){}
         $before=count($leg->sent);self::assertSame([],$engine->sendAudioPcm($pcm));self::assertSame($before,count($leg->sent));self::assertTrue($a->getCall($id)['audioMuted']);
         $rejectMute=false;$a->setMuted($id,false);self::assertCount(1,$engine->sendAudioPcm($pcm,60));

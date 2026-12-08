@@ -83,3 +83,51 @@ O exemplo que foi validado no navegador está em `examples/payloads/test-buttons
 ## Validação e avisos
 
 A confirmação de exibição cobre a combinação final descrita acima. Os envelopes anteriores da tabela não resolveram o caso observado e não são apresentados como alternativas validadas para Web. As atribuições e licenças dos componentes estão em [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md). O runtime permanece exclusivamente PHP.
+
+## Listas, respostas e botões estruturados
+
+A revisão adapta os pontos úteis do [Baileys PR #3031](https://github.com/WhiskeySockets/Baileys/pull/3031), fixados no commit `1c7724d094f1584537c1ebaad99853b588a03a10`. Listas `SINGLE_SELECT`/1 recebem `biz/list.type=single_select`; `PRODUCT_LIST`/2 recebe `product_list`. Respostas com `interactiveResponseMessage.nativeFlowResponseMessage.name` também recebem `enc.native_flow_name`, inclusive nos retries autorizados para um aparelho específico. O retry mantém companions e ciphertext preparado quando o resultado é incerto.
+
+O envelope atual de botões/carrosséis e a omissão de versão forçada são preservados. Estas correções foram testadas por serialização e pares Signal locais; não constituem nova homologação visual em Web, Android ou iOS.
+
+`ButtonsBuilder::build($body)` aceita, além do formato legado, botões estruturados `quick_reply`, `cta_url`, `cta_call`, `cta_copy`, `single_select` e `send_location`. Também aceita `{name, params}` ou `{name, buttonParamsJson}` como escape explícito para outros fluxos. `NativeFlowButton::build($button)` constrói um botão isolado. Os nomes camelCase do autor são convertidos aos campos nativos correspondentes.
+
+```php
+use MVO\Message\ButtonsBuilder;
+
+$body = ['contentText' => 'Escolha uma ação:', 'buttons' => [
+    ['type' => 'cta_url', 'text' => 'Abrir site', 'url' => 'https://example.com'],
+    ['type' => 'cta_copy', 'text' => 'Copiar código', 'code' => '001234'],
+    ['type' => 'cta_call', 'text' => 'Ligar', 'phoneNumber' => '+5511999999999'],
+]];
+$warnings = ButtonsBuilder::diagnostics($body);
+// A aplicação decide como apresentar os avisos antes de enviar no seu loop.
+$content = ['type' => 'buttons', 'data' => $body];
+```
+
+Os diagnósticos têm `code`, `count`, `limit` e `message`, sem expor IDs ou códigos dos botões. `mixed_button_groups` sinaliza mistura de respostas rápidas com outras ações; `button_count_exceeded` sinaliza mais de 10 respostas rápidas ou 3 outras ações. São avisos de compatibilidade, sem bloqueio novo do payload legado/raw pelo SDK. Conteúdo estruturalmente inválido continua sendo recusado antes do envio. `NativeFlowButton::diagnostics($nativeButtons)` também pode verificar os botões nativos de um cartão já preparado. A API REST mantém validação estrita dessas combinações.
+
+`single_select` usa `title` e `sections`, cada seção com `rows` de `id`, `title`, `description`/`header` opcionais; `highlightLabel` é opcional na seção. O helper limita o autor a 100 seções e 100 linhas no total, sem IDs de linha repetidos. Textos de botão têm até 80 bytes, IDs/códigos até 256 bytes e parâmetros JSON até 256 KiB. Esses limites locais não garantem renderização. `send_location` permite `text` opcional. As ações de abrir URL, copiar e ligar não garantem o recebimento de um clique: o helper de resposta só interpreta os eventos que o cliente efetivamente envia.
+
+O exemplo de envio estruturado está em `examples/payloads/test-buttons-structured.json`.
+
+## Ler respostas recebidas
+
+`ContentDecoder::interactiveResponse($message)` e `InteractiveResponse::parse($message)` aceitam WAProto.Message com wrappers ou WebMessageInfo. O retorno é `null` para outros conteúdos. Para respostas, retornam `type` (`buttons`, `list`, `template`, `native_flow`), `id`, `text`, `quotedId`, `quotedParticipant` e `quotedRemoteJid`; campos ausentes são `null`. IDs permanecem strings, inclusive `"0"` e zeros à esquerda.
+
+Respostas de lista incluem `title` e `description`; templates incluem `index` e `carouselCardIndex`, preservando zero. Native flows incluem `name`, `version`, `paramsJson` e `params`. JSON válido é decodificado até 256 KiB/profundidade 32, com objetos preservados e inteiros grandes como strings. JSON inválido ou acima dos limites mantém `paramsJson` original e `params=null`; não são inventados IDs numéricos. `params` pode ser objeto, lista, escalar ou null. Os parsers existentes `flowResponse()` e `formResponse()` continuam separados.
+
+```php
+use MVO\Message\ContentDecoder;
+
+$client->on('message', function (array $event): void {
+    $reply = $event['interactiveResponse']
+        ?? ContentDecoder::interactiveResponse($event['proto'] ?? []);
+    if ($reply !== null) {
+        // Enfileire a ação no loop externo, usando $reply['id'] e $reply['quotedId'].
+        // O clique é dado recebido; a autorização da ação pertence à aplicação.
+    }
+});
+```
+
+`MessageCodec::decode()` inclui `interactiveResponse`. Eventos `message`, inclusive replays após falha do listener, e projeções de histórico recompõem o helper a partir do protobuf persistido; não gravam objetos JSON no codec binário de eventos. Os dados brutos permanecem disponíveis.

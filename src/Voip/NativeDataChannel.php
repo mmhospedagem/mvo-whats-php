@@ -3,7 +3,7 @@ declare(strict_types=1);
 namespace MVO\Voip;
 
 /** libdatachannel runs native threads; the C bridge queues callbacks for the PHP poller. */
-final class NativeDataChannel implements DataChannel
+final class NativeDataChannel implements DataChannel,SendBacklog
 {
     private \FFI $api;
     /** Keep native libraries loaded while libdatachannel worker threads shut down.
@@ -22,6 +22,7 @@ final class NativeDataChannel implements DataChannel
     int mvo_rtc_gathered(void *handle);
     int mvo_rtc_open(void *handle);
     int mvo_rtc_send(void *handle,const char *bytes,int size);
+    int mvo_rtc_buffered_amount(void *handle);
     int mvo_rtc_receive(void *handle,char *buffer,int capacity);
     void mvo_rtc_close(void *handle);
     C;
@@ -41,8 +42,10 @@ final class NativeDataChannel implements DataChannel
             $dependency=dirname($path).'/libdatachannel.dll';
             if(is_file($dependency))self::$libraries[$dependency]??=\FFI::cdef('',$dependency);
         }
+        // Check the old entry point before resolving ABI 2 symbols in an installed ABI 1 DLL.
+        $this->api=\FFI::cdef('int mvo_rtc_abi(void);',$path);
+        if($this->nativeInt('mvo_rtc_abi')!==2)throw new \RuntimeException('Native WebRTC bridge ABI 2 required; rebuild native/rtc_bridge.c (tools/setup-voip.ps1 on Windows) and restart the worker');
         $this->api=self::$libraries[$path]??=\FFI::cdef(self::API,$path);
-        if($this->nativeInt('mvo_rtc_abi')!==1)throw new \RuntimeException('Unsupported native WebRTC bridge ABI');
         $handle=$this->nativePointer('mvo_rtc_create',$bindAddress,$minPort,$maxPort);
         $this->handle=$handle;$this->buffer=$this->api->new('char[65536]');
         if($this->state()==='failed'){$this->close();throw new \RuntimeException('Native ICE peer creation failed');}
@@ -76,6 +79,10 @@ final class NativeDataChannel implements DataChannel
         if(!is_finite($timeout) || $timeout<0 || $timeout>30)throw new \InvalidArgumentException('Invalid SCTP receive timeout');
         $handle=$this->active();$deadline=microtime(true)+$timeout;
         do {$size=$this->nativeInt('mvo_rtc_receive',$handle,$this->buffer,65536);self::check($size,'receive datagram');if($size>0)return \FFI::string($this->buffer,$size);if(microtime(true)>=$deadline)return null;usleep(1000);}while(true);
+    }
+    public function sendBacklog():int {
+        $amount=$this->nativeInt('mvo_rtc_buffered_amount',$this->active());
+        self::check($amount,'read send backlog');return $amount;
     }
     public function close():void { if($this->handle!==null){$handle=$this->handle;$this->handle=null;$this->nativeVoid('mvo_rtc_close',$handle);} }
     private function nativePointer(string $function,mixed ...$arguments):\FFI\CData {

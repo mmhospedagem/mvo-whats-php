@@ -50,7 +50,7 @@ Fachadas e uploads pertencem à conexão de origem; após reconectar, obtenha os
 - [App-state](https://github.com/mmhospedagem/mvo-whats-php/blob/main/docs/APPSTATE.md): sincronização autenticada de conversas e configurações.
 - [Agendamentos](https://github.com/mmhospedagem/mvo-whats-php/blob/main/docs/AGENDAMENTOS.md): publicação local persistente e agendamento nativo com cancelamento (validação PHP local).
 
-- [Chamadas e mídia](https://github.com/mmhospedagem/mvo-whats-php/blob/main/docs/VOIP.md): perfil MLow obrigatório no engine automático, transporte pronto distinto de mídia recebida, pacing e limites da validação real de PCM.
+- [Chamadas e mídia](https://github.com/mmhospedagem/mvo-whats-php/blob/main/docs/VOIP.md): ponte WebRTC ABI 2, proteção de congestionamento com videoFramesShed/IDR, prontidão por dispositivo no aceite, perfil MLow obrigatório e limites da validação local.
 
 ## MCP e desenvolvimento
 
@@ -91,3 +91,5 @@ Fachadas e uploads pertencem à conexão de origem; após reconectar, obtenha os
 - [Business Agent por QR](https://github.com/mmhospedagem/mvo-whats-php/blob/main/docs/BUSINESS.md#meta-business-agent-por-qr--experimental): adaptador nativo de 39 operações, autenticação compartilhada, contratos internos não recuperados e homologação remota pendente. Não representa todo o produto nem novas ferramentas MCP.
 
 A revisão acrescenta `response-settings-v2-get`, `response-settings-v2-update` e `response-settings-v2-availability`. O fetch V2 tem `kind: mutation` nativo e efeito de leitura, devolvendo `observed`. Pausa global usa `input.status=MUTED`, retomada `ENABLED`; não exclui o agente. A gravação de `input.audience_rules` substitui a lista completa. Os esquemas de entrada suportados ficam em `inputContract`, com origem em `inputContractReferences`; a ausência desse campo mantém o contrato opaco. Reengajamento só confirma quando os campos retornados coincidem com os enviados. Erros de website conservam `website_statuses`.
+
+- [Botões e respostas interativas](https://github.com/mmhospedagem/mvo-whats-php/blob/main/docs/COMPATIBILIDADE-BOTOES.md): autoria estruturada, diagnósticos, InteractiveResponse/ContentDecoder, listas e native_flow_name em retries; preserva envelope e limites da validação local.

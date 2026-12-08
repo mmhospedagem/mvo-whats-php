@@ -28,41 +28,49 @@ final class ButtonsBuilder
         $nativeButtons = []; $ids = [];
         foreach ($buttons as $index => $button) {
             if (!is_array($button)) throw new \InvalidArgumentException('Button '.$index.' must be an object');
-            foreach ($button as $field => $_) {
-                if (!in_array($field, ['buttonId','buttonText','type','nativeFlowInfo'], true)) {
-                    throw new \InvalidArgumentException('Unknown button field '.$field);
+            if(in_array($button['type']??null,NativeFlowButton::TYPES,true) || array_key_exists('name',$button)){
+                $native=NativeFlowButton::build($button);$id=null;
+                if($native['name']==='quick_reply'){
+                    $params=json_decode($native['buttonParamsJson'],true,32,JSON_THROW_ON_ERROR);
+                    $id=self::text($params['id']??null,'quick_reply.id',true);self::text($params['display_text']??null,'quick_reply.display_text',true);
                 }
+            }else{
+                foreach ($button as $field => $_) {
+                    if (!in_array($field, ['buttonId','buttonText','type','nativeFlowInfo'], true)) {
+                        throw new \InvalidArgumentException('Unknown button field '.$field);
+                    }
+                }
+                $type = $button['type'] ?? 1;
+                if ($type === 1 || $type === 'RESPONSE') {
+                    $id = self::text($button['buttonId'] ?? null, 'buttonId', true);
+                    $label = $button['buttonText'] ?? null;
+                    if (!is_array($label) || array_keys($label) !== ['displayText']) {
+                        throw new \InvalidArgumentException('buttonText requires displayText');
+                    }
+                    $label = self::text($label['displayText'], 'displayText', true);
+                    if (isset($button['nativeFlowInfo'])) throw new \InvalidArgumentException('Response button cannot also contain nativeFlowInfo');
+                    $params = ['display_text'=>$label,'id'=>$id];
+                    $native = ['name'=>'quick_reply','buttonParamsJson'=>json_encode($params, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)];
+                } elseif ($type === 2 || $type === 'NATIVE_FLOW') {
+                    $flow = $button['nativeFlowInfo'] ?? null;
+                    if (!is_array($flow)) throw new \InvalidArgumentException('Native-flow button requires nativeFlowInfo');
+                    foreach ($flow as $field => $_) {
+                        if (!in_array($field, ['name','paramsJson'], true)) throw new \InvalidArgumentException('Unknown nativeFlowInfo field '.$field);
+                    }
+                    $name = self::text($flow['name'] ?? null, 'nativeFlowInfo.name', true);
+                    $json = self::text($flow['paramsJson'] ?? null, 'nativeFlowInfo.paramsJson', true);
+                    try { $params = json_decode($json, false, 512, JSON_THROW_ON_ERROR); }
+                    catch (\JsonException $error) { throw new \InvalidArgumentException('nativeFlowInfo.paramsJson must be valid JSON', 0, $error); }
+                    if (!$params instanceof \stdClass) throw new \InvalidArgumentException('nativeFlowInfo.paramsJson must be a JSON object');
+                    $params = get_object_vars($params);
+                    $id = null;
+                    if ($name === 'quick_reply') {
+                        $id = self::text($params['id'] ?? null, 'quick_reply.id', true);
+                        self::text($params['display_text'] ?? null, 'quick_reply.display_text', true);
+                    }
+                    $native = ['name'=>$name,'buttonParamsJson'=>$json];
+                } else throw new \InvalidArgumentException('Unsupported legacy button type');
             }
-            $type = $button['type'] ?? 1;
-            if ($type === 1 || $type === 'RESPONSE') {
-                $id = self::text($button['buttonId'] ?? null, 'buttonId', true);
-                $label = $button['buttonText'] ?? null;
-                if (!is_array($label) || array_keys($label) !== ['displayText']) {
-                    throw new \InvalidArgumentException('buttonText requires displayText');
-                }
-                $label = self::text($label['displayText'], 'displayText', true);
-                if (isset($button['nativeFlowInfo'])) throw new \InvalidArgumentException('Response button cannot also contain nativeFlowInfo');
-                $params = ['display_text'=>$label,'id'=>$id];
-                $native = ['name'=>'quick_reply','buttonParamsJson'=>json_encode($params, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)];
-            } elseif ($type === 2 || $type === 'NATIVE_FLOW') {
-                $flow = $button['nativeFlowInfo'] ?? null;
-                if (!is_array($flow)) throw new \InvalidArgumentException('Native-flow button requires nativeFlowInfo');
-                foreach ($flow as $field => $_) {
-                    if (!in_array($field, ['name','paramsJson'], true)) throw new \InvalidArgumentException('Unknown nativeFlowInfo field '.$field);
-                }
-                $name = self::text($flow['name'] ?? null, 'nativeFlowInfo.name', true);
-                $json = self::text($flow['paramsJson'] ?? null, 'nativeFlowInfo.paramsJson', true);
-                try { $params = json_decode($json, false, 512, JSON_THROW_ON_ERROR); }
-                catch (\JsonException $error) { throw new \InvalidArgumentException('nativeFlowInfo.paramsJson must be valid JSON', 0, $error); }
-                if (!$params instanceof \stdClass) throw new \InvalidArgumentException('nativeFlowInfo.paramsJson must be a JSON object');
-                $params = get_object_vars($params);
-                $id = null;
-                if ($name === 'quick_reply') {
-                    $id = self::text($params['id'] ?? null, 'quick_reply.id', true);
-                    self::text($params['display_text'] ?? null, 'quick_reply.display_text', true);
-                }
-                $native = ['name'=>$name,'buttonParamsJson'=>$json];
-            } else throw new \InvalidArgumentException('Unsupported legacy button type');
             if ($id !== null) {
                 if (isset($ids[$id])) throw new \InvalidArgumentException('Duplicate button ID '.$id);
                 $ids[$id] = true;
@@ -82,6 +90,13 @@ final class ButtonsBuilder
         // Validate prepared headers and context against the same schema as raw messages.
         SchemaCodec::encode('Message', $message);
         return $message;
+    }
+
+    /** @param array<string,mixed> $body
+     * @return list<array{code:string,count:int,limit:int,message:string}> */
+    public static function diagnostics(array $body):array
+    {
+        return NativeFlowButton::diagnostics(self::build($body)['interactiveMessage']['nativeFlowMessage']['buttons']);
     }
 
     /**

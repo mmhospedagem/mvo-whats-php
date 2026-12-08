@@ -55,6 +55,21 @@ final class MessageServiceTest extends TestCase
     }
 
     /** @return array<string,mixed> */
+    public function testInteractiveResponseIsRebuiltFromDurableProtoAfterListenerFailure():void
+    {
+        $jid='5522000000000:2@s.whatsapp.net';$peer=$this->peers([$jid])[$jid];$localKey=$this->store->generatePreKeys(1)[0];
+        $peer['signal']->ensureSession($this->credentials['meJid'],self::bundle($this->credentials,$localKey));
+        $proto=['interactiveResponseMessage'=>['body'=>['text'=>'Ajuda'],'contextInfo'=>['stanzaId'=>'MENU'],'nativeFlowResponseMessage'=>['name'=>'single_select','paramsJson'=>'{"id":"0","empty":{}}','version'=>1]]];
+        $cipher=$peer['signal']->encrypt($this->credentials['meJid'],MessageCodec::pad(MessageCodec::encode($proto)));
+        $query=static fn():never=>throw new \LogicException('No remote queries');
+        $service=new MessageService($this->signal,$this->store,fn():array=>$this->credentials,static function(){},$query,static function(){},static function($event,$data){if($event==='message'){self::assertInstanceOf(\stdClass::class,$data['interactiveResponse']['params']->empty);throw new \RuntimeException('Listener stopped');}});
+        try{$service->handleNode(new BinaryNode('message',['from'=>$jid,'id'=>'CLICK','t'=>'100'],[new BinaryNode('enc',['type'=>$cipher['type'],'v'=>'2'],$cipher['ciphertext'])]));self::fail('Listener failure was ignored');}
+        catch(\RuntimeException $error){self::assertSame('Listener stopped',$error->getMessage());}
+        $service=$this->service($query);$service->drainPending();
+        $messages=array_values(array_filter($this->events,static fn($event)=>$event[0]==='message'));self::assertCount(1,$messages);
+        $event=$messages[0][1];self::assertTrue($event['replayed']);self::assertSame('0',$event['interactiveResponse']['id']);self::assertSame('MENU',$event['interactiveResponse']['quotedId']);self::assertInstanceOf(\stdClass::class,$event['interactiveResponse']['params']->empty);
+    }
+
     private static function credentials(string $jid): array
     {
         $credentials = CredentialStore::fresh();
@@ -722,7 +737,7 @@ final class MessageServiceTest extends TestCase
         self::assertSame('reaction',$nodes[1]->attrs['type']);
         self::assertSame('hide',$nodes[1]->child('participants')->content[0]->child('enc')->attrs['decrypt-fail']);
         self::assertSame('1',$nodes[3]->attrs['edit']);
-        self::assertSame('product_list',$nodes[4]->child('biz')->child('list')->attrs['type']);
+        self::assertSame('single_select',$nodes[4]->child('biz')->child('list')->attrs['type']);
     }
 
     public function testNativeButtonsFanoutCopiesContextToOwnDevicesAndPersistsExactBusinessEnvelope():void

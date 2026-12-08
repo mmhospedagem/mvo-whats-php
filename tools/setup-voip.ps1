@@ -52,6 +52,6 @@ foreach($voipLicense in @('libdatachannel/LICENSE','libdatachannel/deps/libjuice
     $voipLicensePath=Join-Path $voipCache $voipLicense
     if(Test-Path -LiteralPath $voipLicensePath){Copy-Item -LiteralPath $voipLicensePath -Destination (Join-Path $voipLicenses ($voipLicense.Replace('/','-'))) -Force}
 }
-$voipManifest=[ordered]@{bridgeAbi=1;bridgeLibrary='mvo_rtc.dll';bridgeApiPrefix='mvo_rtc_';compiler='Zig 0.14.1';sources=$voipSources;bridgeSha256=(Get-FileHash (Join-Path $voipOutput 'mvo_rtc.dll')).Hash.ToLowerInvariant();datachannelSha256=(Get-FileHash (Join-Path $voipOutput 'libdatachannel.dll')).Hash.ToLowerInvariant()}
+$voipManifest=[ordered]@{bridgeAbi=2;bridgeLibrary='mvo_rtc.dll';bridgeApiPrefix='mvo_rtc_';compiler='Zig 0.14.1';sources=$voipSources;bridgeSha256=(Get-FileHash (Join-Path $voipOutput 'mvo_rtc.dll')).Hash.ToLowerInvariant();datachannelSha256=(Get-FileHash (Join-Path $voipOutput 'libdatachannel.dll')).Hash.ToLowerInvariant()}
 $voipManifest | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $voipOutput 'build.json') -Encoding utf8
 Write-Output "Native ICE/DTLS/SCTP installed: $voipOutput. Enable ext-ffi in the project PHP configuration."

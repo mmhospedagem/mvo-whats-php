@@ -1,0 +1,12 @@
+{
+  "type": "buttons",
+  "data": {
+    "contentText": "Escolha uma ação:",
+    "footerText": "Exemplo de botões estruturados",
+    "buttons": [
+      {"type": "cta_url", "text": "Abrir site", "url": "https://example.com"},
+      {"type": "cta_copy", "text": "Copiar código", "code": "001234"},
+      {"type": "cta_call", "text": "Ligar", "phoneNumber": "+5511999999999"}
+    ]
+  }
+}

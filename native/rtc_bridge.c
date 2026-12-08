@@ -64,7 +64,7 @@ static void incoming_channel(int pc,int dc,void *opaque) {
     lock(&p->mutex);int keep=!p->closing && p->count<32;if(keep){p->channels[p->count++]=dc;if(p->dc<0)p->dc=dc;}else p->error=-9;unlock(&p->mutex);
     if(keep){rtcSetUserPointer(dc,opaque);rtcSetMessageCallback(dc,message_received);rtcSetErrorCallback(dc,error_changed);}else rtcDeleteDataChannel(dc);release(p);
 }
-API int mvo_rtc_abi(void) { return 1; }
+API int mvo_rtc_abi(void) { return 2; }
 API void *mvo_rtc_create(const char *bind_address,int min_port,int max_port) {
     init();peer *p=calloc(1,sizeof(peer));if(!p)return NULL;mutex_init(&p->mutex);p->pc=-1;p->dc=-1;
     lock(&registry_mutex);p->handle=serial++;p->next=registry;registry=p;unlock(&registry_mutex);
@@ -76,7 +76,8 @@ API void *mvo_rtc_create(const char *bind_address,int min_port,int max_port) {
 API int mvo_rtc_offer(void *opaque) {
     peer *p=acquire(opaque);if(!p)return -1;if(p->pc<0){int e=p->error;release(p);return e;}
     lock(&p->mutex);int allowed=!p->closing && p->dc<0 && p->count<32;unlock(&p->mutex);if(!allowed){release(p);return -1;}
-    rtcDataChannelInit config={0};config.reliability.unordered=true;
+    /* Late media is useless; retransmits add send-side load even on an unordered channel. */
+    rtcDataChannelInit config={0};config.reliability.unordered=true;config.reliability.unreliable=true;config.reliability.maxRetransmits=0;
     int dc=rtcCreateDataChannelEx(p->pc,"wa-web-call",&config);if(dc<0){release(p);return dc;}
     lock(&p->mutex);allowed=!p->closing && p->count<32;if(allowed){p->dc=dc;p->channels[p->count++]=dc;}unlock(&p->mutex);
     if(!allowed){rtcDeleteDataChannel(dc);release(p);return -1;}
@@ -99,6 +100,10 @@ API int mvo_rtc_receive(void *opaque,char *buffer,int capacity) {
     peer *p=acquire(opaque);if(!p)return -1;lock(&p->mutex);int r=p->error;packet *m=p->head;
     if(r==0 && m){if(capacity<m->size)r=-4;else{memcpy(buffer,m->data,(size_t)m->size);r=m->size;p->head=m->next;if(!p->head)p->tail=NULL;--p->queued;p->bytes-=(unsigned int)m->size;free(m);}}
     unlock(&p->mutex);release(p);return r;
+}
+API int mvo_rtc_buffered_amount(void *opaque) {
+    peer *p=acquire(opaque);if(!p)return -1;lock(&p->mutex);int dc=p->dc;unlock(&p->mutex);
+    int r=dc<0?0:rtcGetBufferedAmount(dc);release(p);return r;
 }
 API void mvo_rtc_close(void *opaque) {
     init();peer *p=NULL;lock(&registry_mutex);peer **link=&registry;while(*link){if((*link)->handle==(uintptr_t)opaque){p=*link;*link=p->next;break;}link=&(*link)->next;}unlock(&registry_mutex);if(!p)return;

@@ -61,8 +61,8 @@ class DocsPortalTest(unittest.TestCase):
 
     def test_whatsapp_corpus_keeps_legacy_page_ids(self):
         pages = self.whatsapp[1]
-        self.assertEqual(len(pages), 50)
-        self.assertEqual(len({page['id'] for page in pages}), 50)
+        self.assertGreaterEqual(len(pages), 50, 'New guides must not remove the legacy corpus')
+        self.assertEqual(len({page['id'] for page in pages}), len(pages), 'Page IDs must remain unique')
         expected = {page_id for entries in build_docs.GROUPS.values() for page_id, _, _ in entries}
         self.assertEqual({page['id'] for page in pages}, expected)
         self.assertTrue({'inicio', 'api', 'CONEXAO', 'MENSAGENS', 'FORMULARIOS', 'FORMULARIOS-GERENCIAMENTO', 'LLMS', 'licenca'} <= expected)

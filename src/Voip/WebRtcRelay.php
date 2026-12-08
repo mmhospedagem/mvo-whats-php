@@ -3,7 +3,7 @@ declare(strict_types=1);
 namespace MVO\Voip;
 
 /** WhatsApp STUN registration and encrypted SRTP ride inside a real DTLS/SCTP datachannel. */
-final class WebRtcRelay implements RelayTransport,RelayCredentialUpdater,RelayFlowControl
+final class WebRtcRelay implements RelayTransport,RelayCredentialUpdater,RelayFlowControl,SendBacklog
 {
     private ?DataChannel $channel=null;
     private string $transactionId;
@@ -33,6 +33,7 @@ final class WebRtcRelay implements RelayTransport,RelayCredentialUpdater,RelayFl
         $this->channel=$channel;$this->createdAt=$this->now();
     }
     public function send(string $packet):void { ($this->channel??throw new \LogicException('WebRTC relay is closed'))->send($packet); }
+    public function sendBacklog():int { return $this->channel instanceof SendBacklog?$this->channel->sendBacklog():0; }
     public function receive(float $timeout=0.0):?string {
         $packet=($this->channel??throw new \LogicException('WebRTC relay is closed'))->receive($timeout);if($packet===null)return null;
         if(strlen($packet)>=20 && substr($packet,0,2)==="\x08\x02"){

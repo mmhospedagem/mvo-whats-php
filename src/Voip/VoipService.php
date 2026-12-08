@@ -65,6 +65,9 @@ final class VoipService
     private array $heartbeatDue=[];
     /** @var array<string,array{trigger:string,since:float,deadline:float,readyAt:?float}> */
     private array $videoHolds=[];
+    /** Readiness snapshots from each called device, retained until the accept identifies its winner.
+     * @var array<string,array<string,BinaryNode>> */
+    private array $ringingMutes=[];
     /** @var array<string,array{creator:string,from:string,expires:float}> */
     private array $earlyTerminates=[];
     /** Authenticated media last heard per group device; relay traffic is never evidence.
@@ -255,7 +258,12 @@ final class VoipService
         if($inner->tag==='accept' && !$call['group'] && $call['direction']==='outgoing' && in_array($call['state'],['offering','offered','ringing'],true)) {
             if($inner->child('enc')!==null){$peerKey=$this->decryptKey($inner,$from);if($peerKey===null){($this->emit)('voip_error',['callId'=>$id,'operation'=>'accept','error'=>'Peer sending key could not be authenticated']);return true;}$this->peerKeys[$id]=$peerKey;}
             $answer=$from;foreach(is_array($inner->content)?$inner->content:[] as $relay)if($relay->tag==='relay')foreach(is_array($relay->content)?$relay->content:[] as $participant)if($participant->tag==='participant' && isset($participant->attrs['jid']) && self::sameUser($participant->attrs['jid'],$call['peerJid'])){$answer=$participant->attrs['jid'];if(isset($participant->attrs['pid']) && ctype_digit($participant->attrs['pid']))foreach($this->relays[$id]??[] as $index=>$descriptor)$this->relays[$id][$index]['peerPid']=(int)$participant->attrs['pid'];break 2;}
-            $this->calls[$id]['peerJid']=$answer;$this->calls[$id]['state']='connecting';$this->calls[$id]['acceptedAt']=$this->now();$this->rememberParticipants($id,$inner);foreach($this->destinations[$id]??[] as $device)if(self::sameUser($device,$answer) && GroupCallState::device($device)!==GroupCallState::device($answer))$this->queueSignal($id,'accepted-elsewhere:'.$device,$this->stanza($device,'terminate',$id,$creator,['reason'=>'accepted_elsewhere']),true);$this->queueTransport($id,$answer,'1','1');if(isset($node->attrs['id']))$this->queueSignal($id,'accept-receipt:'.$node->attrs['id'],new BinaryNode('receipt',['to'=>$answer,'id'=>$node->attrs['id'],'from'=>$this->ownDevice()],[new BinaryNode('accept',['call-id'=>$id,'call-creator'=>$creator])]),true);$this->state($id);
+            $this->calls[$id]['peerJid']=$answer;$this->calls[$id]['state']='connecting';$this->calls[$id]['acceptedAt']=$this->now();
+            if($call['video'])$this->holdVideo($id,'born-video');
+            $device=GroupCallState::device($answer);$earlyMute=$this->ringingMutes[$id][$device]??null;unset($this->ringingMutes[$id]);
+            if($earlyMute!==null)$this->receiveControl($id,$answer,$earlyMute);
+            if($this->calls[$id]['state']==='ended')return true;
+            $this->rememberParticipants($id,$inner);foreach($this->destinations[$id]??[] as $device)if(self::sameUser($device,$answer) && GroupCallState::device($device)!==GroupCallState::device($answer))$this->queueSignal($id,'accepted-elsewhere:'.$device,$this->stanza($device,'terminate',$id,$creator,['reason'=>'accepted_elsewhere']),true);$this->queueTransport($id,$answer,'1','1');if(isset($node->attrs['id']))$this->queueSignal($id,'accept-receipt:'.$node->attrs['id'],new BinaryNode('receipt',['to'=>$answer,'id'=>$node->attrs['id'],'from'=>$this->ownDevice()],[new BinaryNode('accept',['call-id'=>$id,'call-creator'=>$creator])]),true);$this->state($id);
         }elseif($inner->tag==='preaccept' && !$call['group'] && $call['direction']==='outgoing'){if(in_array($call['state'],['offered','ringing'],true)){$this->calls[$id]['state']='ringing';$this->state($id);}$this->queueTransport($id,Jid::parse($from)->bare(),'0','0');}
         elseif(in_array($inner->tag,['reject','terminate'],true)){if(!$call['group'] && ($inner->attrs['reason']??'')==='accepted_elsewhere' && in_array($call['state'],['connecting','connected'],true) && GroupCallState::device($from)!==GroupCallState::device($call['peerJid']))return true;$this->end($id,$inner->attrs['reason']??($inner->tag==='reject'?'rejected':'remote_ended'));}
         elseif(in_array($inner->tag,['mute_v2','video','screen_share','screen','user_action','raise_hand'],true))$this->receiveControl($id,$from,$inner);
@@ -405,7 +413,7 @@ final class VoipService
     private function promoteGroup(string $id,BinaryNode $inner,string $from):void
     {
         $info=$inner->child('group_info');if($info===null)return;$probe=new GroupCallState($id);$result=$probe->applyRoster($info,$from,$this->ownDevice(),$inner->attrs['transaction-id']??null);if(!$result['applied'])return;
-        $accepted=in_array($this->calls[$id]['state'],['connecting','connected'],true);$transport=($this->media[$id]??null)?->releaseTransport();unset($this->media[$id],$this->peerKeys[$id],$this->videoHolds[$id]);$this->calls[$id]['group']=true;$this->calls[$id]['videoSendHeld']=false;$this->groups[$id]=new GroupCallState($id);
+        $accepted=in_array($this->calls[$id]['state'],['connecting','connected'],true);$transport=($this->media[$id]??null)?->releaseTransport();unset($this->media[$id],$this->peerKeys[$id],$this->videoHolds[$id],$this->ringingMutes[$id]);$this->calls[$id]['group']=true;$this->calls[$id]['videoSendHeld']=false;$this->groups[$id]=new GroupCallState($id);
         $this->receiveGroupUpdate($id,$inner,$from);if(($this->calls[$id]['state']??'ended')==='ended'){$transport?->close();return;}
         if($accepted){$this->heartbeatDue[$id]=$this->now();if($transport!==null){try{$session=$this->groupMedia($id);$session->setMediaFlowing();$session->adoptTransport($transport);}catch(\Throwable $error){$transport->close();($this->emit)('voip_media_error',['callId'=>$id,'reason'=>'group_promotion_failed','error'=>$error->getMessage()]);$this->end($id,'transport_failed');return;}}}
         ($this->emit)('voip_group_promoted',['callId'=>$id,'transactionId'=>$result['transactionId']]);
@@ -467,9 +475,19 @@ final class VoipService
     private function applyVideoSend(string $id):void { $call=$this->calls[$id];$enabled=!isset($this->videoHolds[$id]) && (($call['videoEnabled']??false) || ($call['screenSharing']??false));($this->media[$id]??null)?->setVideoEnabled($enabled);($this->groupMedia[$id]??null)?->setVideoEnabled($enabled); }
     private function receiveControl(string $id,string $from,BinaryNode $inner):void
     {
-        if(!in_array($this->calls[$id]['state'],['connecting','connected'],true) || $this->isOwn($from))return;
+        if($this->isOwn($from))return;
+        $call=$this->calls[$id];$device=GroupCallState::device($from);
+        if(!$call['group'] && $call['direction']==='outgoing' && $call['video'] && in_array($call['state'],['offering','offered','ringing'],true)) {
+            if($inner->tag==='mute_v2' && !isset($inner->attrs['request-state']) && self::sameUser($from,$call['peerJid']) && (isset($this->ringingMutes[$id][$device]) || count($this->ringingMutes[$id]??[])<64)) {
+                $value=$inner->attrs['mute-state']??null;
+                $this->ringingMutes[$id][$device]=new BinaryNode('mute_v2',in_array($value,['0','1'],true)?['mute-state'=>$value]:[]);
+            }
+            return;
+        }
+        if(!in_array($call['state'],['connecting','connected'],true))return;
+        if(!$call['group'] && $device!==GroupCallState::device($call['peerJid']))return;
         if($this->calls[$id]['group'] && (!isset($this->groups[$id]) || !$this->groups[$id]->hasDevice($from)))return;
-        $device=GroupCallState::device($from);$base=['callId'=>$id,'participantJid'=>$device];
+        $base=['callId'=>$id,'participantJid'=>$device];
         if($inner->tag==='mute_v2'){
             if(isset($inner->attrs['request-state'])){if($this->calls[$id]['group'])($this->emit)('voip_mute_requested',[...$base,'requestState'=>$inner->attrs['request-state']]);return;}
             $this->markVideoReady($id,'born-video');
@@ -541,7 +559,7 @@ final class VoipService
         $heartbeat=$number('options','heartbeat_interval_s');return ['disableRtcpRemb'=>$flag('vid_rc','disable_rtcp_remb'),'rtcpIntervalMs'=>$number('rc','rtcp_interval_ms'),'audioFrameMs'=>$number('encode','frame_ms'),'audioMaxFramesPerPacket'=>$number('rc','maxfpp'),'videoStateTxnRecvEnforce'=>$flag('options','video_state_txn_id_recv_enforce'),'heartbeatIntervalMs'=>$heartbeat!==null && $heartbeat<=intdiv(PHP_INT_MAX,1000)?$heartbeat*1000:null,'appDataStream'=>$flag('options','enable_app_data_stream'),'appDataStreamVersion'=>$number('options','app_data_stream_version')??0,'sframe'=>$flag('sframe','enable_sframe'),'sframeRx'=>$flag('sframe','enable_sframe_rx')];
     }
     private function state(string $id):void { ($this->emit)('voip_call_state',$this->calls[$id]); }
-    private function end(string $id,string $reason):void { ($this->media[$id]??null)?->close();($this->groupMedia[$id]??null)?->close();foreach(array_keys($this->signals) as $key)if($this->signals[$key]['callId']===$id)$this->finishSignal($key,false);foreach([array_keys($this->signalSent),array_keys($this->signalAbandoned)] as $keys)foreach($keys as $key)if(str_starts_with($key,$id.'|'))unset($this->signalSent[$key],$this->signalAbandoned[$key]);unset($this->media[$id],$this->groupMedia[$id],$this->relayPools[$id],$this->relayModes[$id],$this->relayDirty[$id],$this->relayReportTargets[$id],$this->heartbeatDue[$id],$this->resolveJobs[$id],$this->keys[$id],$this->peerKeys[$id],$this->keyEpoch[$id],$this->rekeyJobs[$id],$this->reactions[$id],$this->videoHolds[$id],$this->groupLastMedia[$id],$this->groupWaitingSince[$id],$this->groupInvisible[$id],$this->groupSweepDue[$id]);if(($this->calls[$id]['videoUpgrade']['state']??null)==='pending')$this->calls[$id]['videoUpgrade']['state']='cancelled';$this->calls[$id]['videoSendHeld']=false;$this->calls[$id]['state']='ended';$this->calls[$id]['endReason']=$reason;$this->calls[$id]['endedAt']=$this->now();$this->state($id); }
+    private function end(string $id,string $reason):void { ($this->media[$id]??null)?->close();($this->groupMedia[$id]??null)?->close();foreach(array_keys($this->signals) as $key)if($this->signals[$key]['callId']===$id)$this->finishSignal($key,false);foreach([array_keys($this->signalSent),array_keys($this->signalAbandoned)] as $keys)foreach($keys as $key)if(str_starts_with($key,$id.'|'))unset($this->signalSent[$key],$this->signalAbandoned[$key]);unset($this->media[$id],$this->groupMedia[$id],$this->relayPools[$id],$this->relayModes[$id],$this->relayDirty[$id],$this->relayReportTargets[$id],$this->heartbeatDue[$id],$this->resolveJobs[$id],$this->keys[$id],$this->peerKeys[$id],$this->keyEpoch[$id],$this->rekeyJobs[$id],$this->reactions[$id],$this->videoHolds[$id],$this->ringingMutes[$id],$this->groupLastMedia[$id],$this->groupWaitingSince[$id],$this->groupInvisible[$id],$this->groupSweepDue[$id]);if(($this->calls[$id]['videoUpgrade']['state']??null)==='pending')$this->calls[$id]['videoUpgrade']['state']='cancelled';$this->calls[$id]['videoSendHeld']=false;$this->calls[$id]['state']='ended';$this->calls[$id]['endReason']=$reason;$this->calls[$id]['endedAt']=$this->now();$this->state($id); }
     private function capacity():void { if(count($this->calls)>=64){foreach($this->calls as $id=>$call)if($call['state']==='ended'){unset($this->calls[$id],$this->relays[$id],$this->groups[$id],$this->minimumKeyEpoch[$id],$this->revokedKeys[$id],$this->pendingKeys[$id],$this->appDataCounters[$id],$this->appDataTimestamps[$id]);return;}throw new \LengthException('Too many active calls');} }
     private static function sameUser(string $a,string $b):bool { return Jid::parse($a)->canonical()->bare()===Jid::parse($b)->canonical()->bare(); }
     private function now():float { return $this->clock===null?microtime(true):($this->clock)(); }

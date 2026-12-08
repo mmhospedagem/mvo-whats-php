@@ -3,7 +3,7 @@ declare(strict_types=1);
 namespace MVO\Voip;
 
 /** Elects responsive relay legs; only authenticated peer media proves a new generation. */
-final class RelayPool implements RelayTransport,RelayFlowControl
+final class RelayPool implements RelayTransport,RelayFlowControl,SendBacklog
 {
     /** @var array<string,array{descriptor:array<string,mixed>,relay:RelayTransport,generation:int,created:float,media:?float,fallback:bool}> */
     private array $legs=[];
@@ -92,6 +92,11 @@ final class RelayPool implements RelayTransport,RelayFlowControl
             foreach(array_keys($this->legs) as $id){if(!isset($this->legs[$id]))continue;for($dropped=0;$dropped<64;$dropped++){try{$packet=$this->legs[$id]['relay']->receive(0);}catch(\UnexpectedValueException){continue;}catch(\Throwable){$this->fail($id);break;}if($packet===null)break;$this->receivedSource=$id;return $packet;}}
             if($timeout===0.0 || $this->now()>=$deadline)return null;usleep(500);
         }while(true);
+    }
+    public function sendBacklog():int {
+        // Resolve the current election just as send() does, including first send and failover.
+        $id=$this->elect();$relay=$id===null?null:$this->legs[$id]['relay'];
+        return $relay instanceof SendBacklog?$relay->sendBacklog():0;
     }
     /** Must be called only after SRTP/SRTCP authentication, never from a STUN response. */
     public function notePeerMedia():void {

@@ -52,7 +52,9 @@ SOFTWARE.
 
 As partes adaptadas de `src/Message/InteractiveStanza.php`, dos envelopes de
 contexto para os aparelhos da conta e do comportamento associado conservam o
-seguinte aviso original:
+seguinte aviso original. A adaptação do PR #3031 (commit
+`1c7724d094f1584537c1ebaad99853b588a03a10`) também orienta os helpers
+`NativeFlowButton`/`InteractiveResponse` e os metadados de listas e respostas:
 
 MIT License
 

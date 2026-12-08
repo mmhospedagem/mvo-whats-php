@@ -1584,10 +1584,11 @@ final class MessageService
                         }
                         $encAttrs=['v'=>'2','type'=>$encrypted['type'],'count'=>(string)$job['count']];
                         if(isset($record['metadata']['nativeSchedule']))$encAttrs['decrypt-fail']='hide';
-                        foreach (self::children($original,'enc') as $enc) if (isset($enc->attrs['mediatype'])) $encAttrs['mediatype']=$enc->attrs['mediatype'];
+                        foreach (self::children($original,'enc') as $enc) foreach(['mediatype','native_flow_name'] as $field) if(isset($enc->attrs[$field]))$encAttrs[$field]=$enc->attrs[$field];
                         foreach (self::children($original->child('participants'),'to') as $participant) {
-                            $mediaType=$participant->child('enc')?->attrs['mediatype'] ?? null;
-                            if ($mediaType!==null) { $encAttrs['mediatype']=$mediaType; break; }
+                            $originalAttrs=$participant->child('enc')->attrs??[];
+                            foreach(['mediatype','native_flow_name'] as $field) if(isset($originalAttrs[$field]))$encAttrs[$field]=$originalAttrs[$field];
+                            if(isset($originalAttrs['mediatype']) || isset($originalAttrs['native_flow_name']))break;
                         }
                         $children=[new BinaryNode('enc',$encAttrs,$encrypted['ciphertext'])];
                         if ($encrypted['type']==='pkmsg' && self::needsDeviceIdentity($credentials)) $children[]=new BinaryNode('device-identity',[],self::deviceIdentity($credentials));
@@ -2090,6 +2091,8 @@ final class MessageService
             // Derive JSON objects from the durable original on both first delivery and replay.
             // The binary event codec intentionally stores arrays and scalars only.
             if (is_array($event['proto'] ?? null)) {
+                $interactiveResponse=ContentDecoder::interactiveResponse($event['proto']);
+                if($interactiveResponse!==null)$event['interactiveResponse']=$interactiveResponse;
                 $flowResponse = ContentDecoder::flowResponse($event['proto']);
                 if ($flowResponse !== null) $event['parsedFlowResponse'] = $flowResponse;
                 $formResponse = ContentDecoder::formResponse($event['proto']);

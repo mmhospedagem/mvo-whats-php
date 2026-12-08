@@ -57,7 +57,7 @@ final class InteractiveStanzaTest extends TestCase
         yield 'carousel companion metadata'=>[['interactiveMessage'=>['carouselMessage'=>['cards'=>[]]]], ['device_fanout'=>'false'], [$biz]];
         yield 'list'=>[
             ['listMessage'=>['listType'=>1,'sections'=>[]]], [],
-            [['tag'=>'biz','attrs'=>[], 'content'=>[['tag'=>'list','attrs'=>['type'=>'product_list','v'=>'2']]]]],
+            [['tag'=>'biz','attrs'=>[], 'content'=>[['tag'=>'list','attrs'=>['type'=>'single_select','v'=>'2']]]]],
         ];
         yield 'product list'=>[
             ['listMessage'=>['listType'=>2]], [],

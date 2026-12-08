@@ -36,6 +36,8 @@ Esses anúncios automáticos usam uma fila diferida de até 1.024 trabalhos, com
 
 O primeiro pacote de mídia autenticado enfileira o anúncio do estado atual do microfone. Alterar mute ou mão levantada explicitamente cancela snapshots automáticos anteriores ainda pendentes, evitando retransmitir um estado que a aplicação já mudou. O estado local de mute, vídeo e tela é aplicado antes do ACK; encerrar uma chamada fecha a mídia antes de aguardar a resposta de sinalização.
 
+No aceite de uma chamada individual de vídeo, o envio aguarda a prontidão do aparelho remoto. Um `mute_v2` recebido enquanto a chamada de saída ainda toca é guardado por dispositivo, limitado a 64 dispositivos por chamada. Somente o sinal do aparelho que realmente atende libera o envio após a guarda de 150 ms; outro aparelho, outra conta e pedidos de mute não liberam. Sem sinal correspondente, a guarda termina em dois segundos. O aviso pode chegar durante a descriptografia do aceite. Aceites repetidos não reiniciam a espera, e encerramento/promoção para grupo eliminam os avisos pendentes. Habilitar vídeo continua sendo uma ação explícita da aplicação; prontidão não confirma recepção de mídia.
+
 Grupos usam `offerGroup()`, `participants()`, `join()`, `leave()`, roster confirmado do servidor e `enc_rekey`. Há negociação de upgrade de vídeo, screen share, mão levantada e app-data de reações/atribuição de efeitos. O código de efeitos transmite seu identificador; não aplica filtros gráficos. A descrição dos envelopes, autorização, revogação e APIs está em [VOIP-GRUPOS.md](VOIP-GRUPOS.md).
 
 ## Abrir transporte explicitamente
@@ -48,7 +50,7 @@ $media = $voip->connectMedia($id); // Companion: WebRTC nativo.
 // Para uma identidade primary importada, escolher explicitamente:
 // $media = $voip->connectMedia($id, 'raw-udp');
 
-$engine = $media->mediaEngine(); // MLow quando instalado; Opus como alternativa.
+$engine = $media->mediaEngine(); // Exige MLow nativo no perfil WhatsApp.
 $engine->sendAudioPcm($samplesMono); // 960 amostras a 16 kHz = 60 ms.
 $media->poll(0.01);
 ```
@@ -62,6 +64,10 @@ $media->poll(0.01);
 Depois de `connectMedia()`, o poller envia `relaylatency` somente para relays que responderam à alocação/pong e têm RTT medido. Endpoints com o mesmo `relay_name` são deduplicados pela menor medição disponível. O relatório inclui os aparelhos anunciados/resolvidos e é atualizado quando essa composição muda; não inclui chaves ou tokens. Nenhum valor de latência é inventado para um relay sem resposta. A biblioteca aguarda `connectMedia()` explícito antes de sondar relays ou abrir ICE/DTLS/SCTP.
 
 `WebRtcRelay` usa o bridge C de `native/rtc_bridge.c` com libdatachannel/Mbed TLS. O bridge enfileira callbacks de threads nativas para leitura pelo poller PHP; não chama PHP dessas threads. O SDP usa o fingerprint fixado do relay da referência, e o protocolo WhatsApp STUN/WARP trafega dentro do datachannel DTLS/SCTP. A ausência de FFI/DLL produz erro real. `raw-udp` é um transporte diferente, não um fallback que simule WebRTC.
+
+A ponte WebRTC exige **ABI 2**: datachannel fora de ordem, com zero retransmissões automáticas SCTP, e leitura dos bytes pendentes por `NativeDataChannel::sendBacklog()`. Após atualizar, recompile a biblioteca nativa (`tools/setup-voip.ps1` no Windows, ou o projeto CMake `native/` no host Linux/macOS) e reinicie os workers que a carregaram. Atualizar apenas os arquivos PHP não atualiza a ponte. ABI 1 é recusada com instrução de reconstrução; texto, QR e outros recursos sem VoIP não carregam essa biblioteca.
+
+O motor mede a fila antes de cifrar cada quadro de vídeo. Acima de 15.000 bytes, descarta a unidade H.264 inteira e só retoma em um IDR após a fila baixar; áudio permanece elegível para envio. `stats()['videoFramesShed']` conta esses descartes. `SendBacklog` é uma interface opcional para transportes personalizados; os contratos `DataChannel` e `RelayTransport` não ganharam métodos obrigatórios. `RelayPool::sendBacklog()` refaz a eleição atual, inclusive antes do primeiro envio e após failover. UDP ou transportes sem medição retornam zero nesse caminho. Detalhes e limites em [VOIP-MIDIA.md](VOIP-MIDIA.md).
 
 `UdpRelay` usa ALLOCATE autenticado, token binário, assinatura de SSRC, reenvio limitado e ping/pong. Apenas resposta ALLOCATE com MESSAGE-INTEGRITY válido confirma alocação. Os descritores de relay contêm tokens/chaves e devem ser tratados como credenciais, não publicados em eventos ou logs.
 

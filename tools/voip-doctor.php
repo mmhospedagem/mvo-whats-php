@@ -12,7 +12,7 @@ $check=static function(string $name,callable $probe)use(&$failed):void{
 $check('FFI',static function():string{if(!extension_loaded('FFI'))throw new RuntimeException('Habilite ext-ffi no PHP CLI');return 'habilitada no PHP CLI';});
 $check('WebRTC nativo',static function():string{
     $peer=new NativeDataChannel(bindAddress:'127.0.0.1');
-    try{if($peer->state()!=='new')throw new RuntimeException('Estado inicial inesperado');return 'bridge ABI 1 carregado; ICE/DTLS/SCTP disponível';}
+    try{if($peer->state()!=='new')throw new RuntimeException('Estado inicial inesperado');return 'bridge ABI 2 carregado; ICE/DTLS/SCTP disponível';}
     finally{$peer->close();}
 });
 foreach(['Opus'=>OpusCodec::class,'MLow'=>MLowCodec::class] as $name=>$class){

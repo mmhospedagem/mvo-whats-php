@@ -389,6 +389,8 @@ final class ContentBuilder
         if (isset($m['keepInChatMessage']) && ($m['keepInChatMessage']['key']['fromMe'] ?? false) && in_array($m['keepInChatMessage']['keepType'] ?? 0,[2,'UNDO_KEEP_FOR_ALL'],true)) $attrs['edit'] = '7';
         $mediaTypes = ['imageMessage'=>'image','videoMessage'=>'video','ptvMessage'=>'ptv','audioMessage'=>'audio','documentMessage'=>'document','stickerMessage'=>'sticker','stickerPackMessage'=>'sticker_pack','locationMessage'=>'location','liveLocationMessage'=>'livelocation','contactMessage'=>'vcard','contactsArrayMessage'=>'contact_array','listMessage'=>'list','listResponseMessage'=>'list_response','buttonsMessage'=>'button','buttonsResponseMessage'=>'buttons_response','orderMessage'=>'order','productMessage'=>'product','groupInviteMessage'=>'url','interactiveResponseMessage'=>'native_flow_response','messageHistoryBundle'=>'group_history','albumMessage'=>'collection','scheduledCallCreationMessage'=>'scheduled_call','scheduledCallEditMessage'=>'scheduled_call_edit'];
         foreach ($mediaTypes as $field => $mediaType) if (isset($m[$field])) { $enc['mediatype'] = $mediaType; break; }
+        $flowName=$m['interactiveResponseMessage']['nativeFlowResponseMessage']['name']??null;
+        if(is_string($flowName) && $flowName!=='')$enc['native_flow_name']=$flowName;
         if (!isset($enc['mediatype']) && (isset($m['lottieStickerMessage']) || isset($m['audioStickerMessage']))) $enc['mediatype'] = 'sticker';
         if ($m['audioMessage']['ptt'] ?? false) $enc['mediatype'] = 'ptt';
         if ($m['videoMessage']['gifPlayback'] ?? false) $enc['mediatype'] = 'gif';

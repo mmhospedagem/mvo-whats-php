@@ -17,11 +17,13 @@ final class NativeWebRtcTest extends TestCase
             $b->setRemoteDescription($offer,'offer');$a->setRemoteDescription($b->localDescription(true));
             $deadline=microtime(true)+8;while((!$a->isOpen() || !$b->isOpen()) && microtime(true)<$deadline)usleep(1000);
             self::assertTrue($a->isOpen(),$a->state());self::assertTrue($b->isOpen(),$b->state());
+            self::assertGreaterThanOrEqual(0,$a->sendBacklog());self::assertGreaterThanOrEqual(0,$b->sendBacklog());
             $bytes="\0\xffPHP-ICE-DTLS-SCTP\0";$a->send($bytes);self::assertSame($bytes,$b->receive(2));
             $b->send(str_repeat('encoded-media',80));self::assertSame(str_repeat('encoded-media',80),$a->receive(2));
             self::assertNull($a->receive());
         }finally{$a->close();$b->close();}
         self::assertSame('closed',$a->state());self::assertSame('closed',$b->state());
+        $this->expectException(\LogicException::class);$a->sendBacklog();
     }
     public function testNativeDtlsRejectsAnIncorrectRemoteCertificateFingerprint():void {
         $a=new NativeDataChannel(bindAddress:'127.0.0.1');$b=new NativeDataChannel(bindAddress:'127.0.0.1');

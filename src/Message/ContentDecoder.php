@@ -88,6 +88,8 @@ final class ContentDecoder
         }
         $flowResponse = self::flowResponse($message);
         if ($flowResponse !== null) $decoded['parsedFlowResponse'] = $flowResponse;
+        $interactiveResponse=self::interactiveResponse($message);
+        if($interactiveResponse!==null)$decoded['interactiveResponse']=$interactiveResponse;
         $formResponse = self::formResponse($message);
         if ($formResponse !== null) $decoded['parsedFormResponse'] = $formResponse;
         $media = \MVO\Media\MediaTransfer::resolvePayload($message);
@@ -100,6 +102,10 @@ final class ContentDecoder
         $decoded = array_replace($decoded, ModernEvents::normalize($normalizedMessage, $unwrapped['wrappers']));
         return $decoded;
     }
+
+    /** @param array<string,mixed> $message
+     * @return array<string,mixed>|null */
+    public static function interactiveResponse(array $message):?array {return InteractiveResponse::parse($message);}
 
     /** Parses authenticated Flow reply parameters without changing their original wire fields.
      * Malformed or non-object JSON remains available in the unmodified message.

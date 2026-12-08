@@ -141,6 +141,8 @@ final class MessageObservationStore
             if(!$terminal){$decoded=MessageCodec::decode(SchemaCodec::encode('Message',$record['proto']));$record['data']=$decoded['data'];$record['context']=$decoded['context'];foreach(['richResponse','parsedFlowResponse','parsedFormResponse','music','audioSticker','carousel','channelInvite','quote','instantImage','poll','event','album','association','statusContent','media']as$field)if(isset($decoded[$field]))$record[$field]=$decoded[$field];}
             $record['revisionCount']=$count;
         }
+        unset($record['interactiveResponse']);
+        if(is_array($record['proto']??null) && ($response=ContentDecoder::interactiveResponse($record['proto']))!==null)$record['interactiveResponse']=$response;
         return $record;
     }
     /** Preserve authenticated out-of-order additions until their original is imported.

@@ -5,6 +5,8 @@ namespace MVO\Voip;
 /** Codec/packet/feedback plane over authenticated MediaSession transport callbacks. */
 final class CallMediaEngine
 {
+    public const VIDEO_CONGESTION_BACKLOG_BYTES=15000;
+    private readonly ?\Closure $sendBacklog;
     private readonly \Closure $protect;
     private readonly ?\Closure $protectVideo;
     private readonly \Closure $send;
@@ -53,7 +55,7 @@ final class CallMediaEngine
     private float $lastEstimate=0;
     private int $videoOctets=0;
     /** @var array<string,int> */
-    private array $counts=['audioSent'=>0,'audioReceived'=>0,'audioRedDiscarded'=>0,'audioFramesShed'=>0,'audioTimelineResyncs'=>0,'audioPendingDropped'=>0,'videoSent'=>0,'videoReceived'=>0,'videoFrames'=>0,'videoStreamsEvicted'=>0,'fecDiscarded'=>0,'unknownDiscarded'=>0,'retransmitted'=>0,'retransmitMisses'=>0,'nackSent'=>0,'pliSent'=>0,'firSent'=>0];
+    private array $counts=['audioSent'=>0,'audioReceived'=>0,'audioRedDiscarded'=>0,'audioFramesShed'=>0,'audioTimelineResyncs'=>0,'audioPendingDropped'=>0,'videoSent'=>0,'videoReceived'=>0,'videoFrames'=>0,'videoFramesShed'=>0,'videoStreamsEvicted'=>0,'fecDiscarded'=>0,'unknownDiscarded'=>0,'retransmitted'=>0,'retransmitMisses'=>0,'nackSent'=>0,'pliSent'=>0,'firSent'=>0];
     private readonly string $cname;
     private readonly int $cacheLimit;
     private readonly float $cacheMs;
@@ -72,12 +74,13 @@ final class CallMediaEngine
      * @param callable(string,int,int,int,bool):string $protectPayload Advances SRTP index exactly once.
      * @param callable(string):void $sendRawEncrypted Sends the exact bytes, including retransmissions.
      * @param callable(string):void $sendRtcp Protects/sends a plaintext RTCP compound packet.
-     * @param array<string,mixed> $options protectVideoPayload(payload,timestamp,pt,slot,marker,extension,profile), now,unixMs,emit,createDecoder,clock,cacheLimit,cacheMs,maxPayload,maxVideoStreams,maxAudioSenders,videoProfile,reportIntervalMs,videoRembDisabled,senderSilenceMs.
+     * @param array<string,mixed> $options protectVideoPayload(payload,timestamp,pt,slot,marker,extension,profile), now,unixMs,emit,createDecoder,clock,cacheLimit,cacheMs,maxPayload,maxVideoStreams,maxAudioSenders,sendBacklog,videoProfile,reportIntervalMs,videoRembDisabled,senderSilenceMs.
      */
     public function __construct(private readonly OpusCodec $codec,callable $protectPayload,callable $sendRawEncrypted,callable $sendRtcp,array $options=[])
     {
         if($codec->channels!==1) throw new \InvalidArgumentException('WhatsApp call audio is mono');
         $this->protect=$protectPayload(...); $this->send=$sendRawEncrypted(...); $this->sendControl=$sendRtcp(...);
+        $backlog=$options['sendBacklog']??null; if($backlog!==null && !is_callable($backlog)) throw new \InvalidArgumentException('Send backlog reader must be callable'); $this->sendBacklog=$backlog===null?null:$backlog(...);
         $videoProtector=$options['protectVideoPayload']??null; if($videoProtector!==null && !is_callable($videoProtector)) throw new \InvalidArgumentException('Video media protector must be callable'); $this->protectVideo=$videoProtector===null?null:$videoProtector(...);
         $emit=$options['emit']??null; if($emit!==null && !is_callable($emit)) throw new \InvalidArgumentException('Media emit must be callable'); $this->emit=$emit===null?null:$emit(...);
         $clock=$options['clock']??null; if($clock!==null && !$clock instanceof MediaClock) throw new \InvalidArgumentException('Media clock must be MediaClock');
@@ -211,6 +214,15 @@ final class CallMediaEngine
     public function sendVideoAnnexB(string $frame,?int $timestamp=null):array
     {
         $this->active(); if(!$this->videoEnabled) return [];
+        if($frame!=='' && $this->sendBacklog!==null) {
+            $backlog=($this->sendBacklog)();
+            if(!is_int($backlog) || $backlog<0) throw new \UnexpectedValueException('Send backlog must be a non-negative integer');
+            if($this->closed || !$this->videoEnabled) return [];
+            if($backlog>self::VIDEO_CONGESTION_BACKLOG_BYTES) {
+                // Refuse the entire access unit before packetization or advancing any SRTP index.
+                $this->videoStreamOpen=false; ++$this->counts['videoFramesShed']; return [];
+            }
+        }
         $packetized=H264::packetize($frame,$this->maxPayload); $payloads=$packetized['payloads']; $keyFrame=$packetized['keyFrame'];
         if($payloads===[] || (!$this->videoStreamOpen && !$keyFrame)) return [];
         $now=$this->clock->now(); $timestamp??=$this->clock->ticksAt($now,90000);
