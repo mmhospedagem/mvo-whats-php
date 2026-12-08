@@ -86,14 +86,16 @@ API int mvo_rtc_offer(void *opaque) {
 }
 API int mvo_rtc_remote(void *opaque,const char *sdp,const char *type) {
     peer *p=acquire(opaque);if(!p)return -1;int r=rtcSetRemoteDescription(p->pc,sdp,type);
-    if(r==0 && strcmp(type,"offer")==0)r=rtcSetLocalDescription(p->pc,"answer");release(p);return r;
+    if(r==0 && strcmp(type,"offer")==0){r=rtcSetLocalDescription(p->pc,"answer");}
+    release(p);return r;
 }
 API int mvo_rtc_description(void *opaque,char *buffer,int size) { peer *p=acquire(opaque);if(!p)return -1;int r=rtcGetLocalDescription(p->pc,buffer,size);release(p);return r; }
 API int mvo_rtc_state(void *opaque) { peer *p=acquire(opaque);if(!p)return RTC_CLOSED;lock(&p->mutex);int r=p->error<0?RTC_FAILED:p->state;unlock(&p->mutex);release(p);return r; }
 API int mvo_rtc_gathered(void *opaque) { peer *p=acquire(opaque);if(!p)return 0;lock(&p->mutex);int r=p->gathering==RTC_GATHERING_COMPLETE;unlock(&p->mutex);release(p);return r; }
 API int mvo_rtc_open(void *opaque) { peer *p=acquire(opaque);if(!p)return 0;lock(&p->mutex);int dc=p->dc, error=p->error;unlock(&p->mutex);int r=error==0 && dc>=0 && rtcIsOpen(dc);release(p);return r; }
 API int mvo_rtc_send(void *opaque,const char *bytes,int size) {
-    if(size<1 || size>65535)return -1;peer *p=acquire(opaque);if(!p)return -1;lock(&p->mutex);int dc=p->dc;unlock(&p->mutex);
+    if(size<1 || size>65535){return -1;}
+    peer *p=acquire(opaque);if(!p)return -1;lock(&p->mutex);int dc=p->dc;unlock(&p->mutex);
     int r=dc>=0 && rtcIsOpen(dc) && rtcGetBufferedAmount(dc)<1048576?rtcSendMessage(dc,bytes,size):-3;release(p);return r;
 }
 API int mvo_rtc_receive(void *opaque,char *buffer,int capacity) {
