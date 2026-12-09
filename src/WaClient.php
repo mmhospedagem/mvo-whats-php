@@ -1596,7 +1596,7 @@ final class WaClient
         ++$this->connectionGeneration;
         // Detach every old resource before close callbacks may open a new login.
         $session=$this->session;$voip=$this->voip;$pairing=$this->pairing;$messages=$this->messages;
-        $shortcake=$this->shortcake;$offline=$this->offline;$authentication=$this->businessFormsAuthentication;
+        $shortcake=$this->shortcake;$offline=$this->offline;$authentication=$this->businessFormsAuthentication;$stateStore=$this->stateStore;
         $this->session=null;$this->voip=null;$this->pairing=null;$this->messages=null;
         $this->shortcake=null;$this->offline=null;
         // Secrets expire with the connection; account lockout memory survives an
@@ -1611,7 +1611,9 @@ final class WaClient
         $this->pairingRestartAt=null; $this->pendingPairingCode=$pendingCode;
         $this->connectedAt = null;
         if ($this->store->ownsLock()) $this->removeQr();
-        $pairing?->clear();$shortcake?->clear();$offline?->reset();$authentication?->invalidate();$messages?->close();
+        $pairing?->clear();$shortcake?->clear();$offline?->reset();$authentication?->invalidate();
+        // MessageService owns normal/deferred closure. Initialization can fail before it exists.
+        if($messages!==null)$messages->close();else $stateStore?->close();
         try { $voip?->close(); } catch (\Throwable) { }
         try { $session?->close(); } catch (\Throwable) { }
     }

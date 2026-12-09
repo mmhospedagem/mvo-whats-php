@@ -41,11 +41,14 @@ final class SqlStoreMigration
         $find=$db->prepare('SELECT session,namespace,'.$column.',value FROM '.$table.' WHERE session=? AND namespace=? AND '.$column.'=?');
         $insert=$db->prepare('INSERT INTO '.$table.'(session,namespace,'.$column.',value) VALUES(?,?,?,?)');
         if($source===false)throw new \RuntimeException('Cannot read legacy storage');
-        while(($row=$source->fetch(\PDO::FETCH_NUM))!==false){$bytes=array_map(self::bytes(...),$row);$find->execute(array_slice($bytes,0,3));$current=$find->fetch(\PDO::FETCH_NUM);$find->closeCursor();
-            if($current!==false){if(array_map(self::bytes(...),$current)!==$bytes)throw new RemoteStoreConflict('Legacy and MVO SQL storage contain conflicting state; no values were overwritten');continue;}
-            foreach($bytes as $index=>$value)$insert->bindValue($index+1,$value,$index===3?\PDO::PARAM_LOB:\PDO::PARAM_STR);$insert->execute();
+        try {
+            while(($row=$source->fetch(\PDO::FETCH_NUM))!==false){$bytes=array_map(self::bytes(...),$row);$find->execute(array_slice($bytes,0,3));$current=$find->fetch(\PDO::FETCH_NUM);$find->closeCursor();
+                if($current!==false){if(array_map(self::bytes(...),$current)!==$bytes)throw new RemoteStoreConflict('Legacy and MVO SQL storage contain conflicting state; no values were overwritten');continue;}
+                foreach($bytes as $index=>$value)$insert->bindValue($index+1,$value,$index===3?\PDO::PARAM_LOB:\PDO::PARAM_STR);$insert->execute();
+            }
+        } finally {
+            $source->closeCursor();$find->closeCursor();$insert->closeCursor();
         }
-        $source->closeCursor();
     }
     private static function mysql(\PDO $db,string $table,string $keyColumn):void
     {

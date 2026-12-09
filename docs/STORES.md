@@ -58,6 +58,16 @@ Uma alteração concorrente gera `RemoteStoreConflict` sem gravar o snapshot do 
 
 Se o commit foi despachado e a confirmação se perde, o resultado é **indeterminado**, mesmo que o servidor tenha persistido tudo. `RemoteCommitUnknown` impede reutilizar aquela instância. Reabra o store, consulte outbox/status e reconcilie o envio antes de continuar. Não trate esse erro como rollback confirmado nem como mensagem entregue.
 
+## Fechamento e isolamento
+
+`KeyValueStore::close()` libera o backend sem apagar registros e pode ser chamado mais de uma vez. Operações posteriores no mesmo store falham com `LogicException`; reabra outro store para continuar. Fechar durante uma transação é recusado e a transação mantém suas regras de rollback. Um `PdoStore` libera sua referência ao PDO; conexões que a aplicação compartilha continuam pertencendo à aplicação.
+
+O cliente fecha também o backend criado durante uma inicialização que falhou antes de existir `MessageService`. Quando esse serviço já existe, ele continua responsável por fechar o backend após persistir operações em andamento. `stop()` preserva o vínculo; `logout()` revoga o vínculo, preservando a identidade e o armazenamento conforme o contrato PHP existente. Nenhuma dessas operações limpa dados de outra sessão. Cursores de migração SQL são fechados também em conflito, antes da propagação da exceção.
+
+`StoreLifecycleContractTest` descobre os backends concretos e exige cobertura explícita para novos adaptadores. Testa reabertura com registros binários, exclusão isolada com IDs literais, operações após fechamento e recusa de fechamento durante uma transação. SQLite/PDO SQLite usam bancos reais temporários; Redis/Mongo usam fixtures determinísticas. `WaClientLifecycleTest` cobre falha parcial de inicialização, fechamento, logout, preservação de registros e locks de sessões vizinhas.
+
+Essa cobertura aproveita a estratégia de isolamento e teardown do [commit 18d734b da Zapo](https://github.com/vinikjkkj/zapo/commit/18d734bce426c1e19a88521b9356779c48f1e186). As otimizações Redis de `SCAN`/`GETEX`/`UNLINK` não se aplicam ao snapshot PHP; nenhum TTL foi adicionado ao estado Signal. No Windows, use o launcher de testes documentado em [Desenvolvimento](DESENVOLVIMENTO.md), que desativa a captura de argumentos do modo `develop` do Xdebug durante os testes normais; avisos PHP continuam causando falha.
+
 ## Limites
 
 Cada leitura fora de transação carrega o snapshot inteiro; a paginação ordena e limita as chaves devolvidas ao chamador, mas não transforma o servidor em índice por mensagem. Esse desenho privilegia a atomicidade do estado criptográfico e é apropriado para sessões com volume limitado. Para históricos grandes, prefira o backend SQL ou separe o histórico por meio de um backend especializado.

@@ -40,9 +40,9 @@ final class WaClientLifecycleTest extends TestCase
         self::assertNotNull($credentials); return $credentials;
     }
     /** @param callable():NodeSession $factory */
-    private function client(callable $factory,bool $autoReconnect = true): WaClient {
+    private function client(callable $factory,bool $autoReconnect = true,?callable $backendFactory=null,?callable $mediaTransferFactory=null): WaClient {
         $client = new WaClient(authDirectory:$this->directory,sessionFactory:$factory,autoReconnect:$autoReconnect,
-            reconnectMaxSeconds:8.0,clock:fn():float=>$this->time,random:static fn():float=>0.5,automaticMaintenance:false);
+            reconnectMaxSeconds:8.0,clock:fn():float=>$this->time,random:static fn():float=>0.5,automaticMaintenance:false,backendFactory:$backendFactory,mediaTransferFactory:$mediaTransferFactory);
         $this->clients[] = $client; return $client;
     }
     public function testProcessRestartReusesLinkedKeysAndUploadedPreKeysWithoutQr(): void {
@@ -65,6 +65,32 @@ final class WaClientLifecycleTest extends TestCase
         self::assertCount(2,$b->sent); self::assertSame('passive',$b->sent[0]->attrs['xmlns']); self::assertSame('w:sync:app:state',$b->sent[1]->attrs['xmlns']);
         $payload = []; foreach (Protobuf::decode($b->payload) as $field) $payload[$field['number']] = $field['value'];
         self::assertSame(0,$payload[16]); self::assertSame(1,$payload[24]); self::assertArrayNotHasKey(19,$payload);
+    }
+    public function testInitializationFailureClosesTheBackendBeforeAMessageServiceExists():void
+    {
+        $this->paired();$backend=new LifecycleTrackingStore(new \MVO\Store\SqliteStore($this->directory.'/default/state.sqlite'));
+        $backend->set('application.lifecycle-proof','record',"keep\0\xff");
+        $session=new LifecycleNodeSession();$client=$this->client(fn()=>$session,backendFactory:fn()=>$backend,mediaTransferFactory:static fn()=>throw new \UnexpectedValueException('fixture media initialization failed'));
+        $client->connect();$session->incoming[]=new BinaryNode('success');
+        try{$client->poll(0);self::fail('Initialization unexpectedly succeeded');}catch(\UnexpectedValueException$error){self::assertSame('fixture media initialization failed',$error->getMessage());}
+        self::assertSame(1,$backend->closes);self::assertTrue($session->closed);self::assertFalse($client->isRunning());
+        $client->stop();self::assertSame(1,$backend->closes);$next=new CredentialStore($this->directory);$next->acquire();$next->close();
+        $reopened=new \MVO\Store\SqliteStore($this->directory.'/default/state.sqlite');self::assertSame("keep\0\xff",$reopened->get('application.lifecycle-proof','record'));$reopened->close();
+    }
+    public static function localEndings():iterable {yield 'stop'=>['stop'];yield 'logout'=>['logout'];}
+    #[DataProvider('localEndings')]
+    public function testEndingAConnectionPreservesRecordsAndReleasesOnlyItsOwnLock(string $ending):void
+    {
+        $original=$this->paired();$session=new LifecycleNodeSession();$client=$this->client(fn()=>$session);$client->connect();$session->incoming[]=new BinaryNode('success');$client->poll(0);
+        $other=new CredentialStore($this->directory,'neighbour');$other->save(CredentialStore::fresh());$other->acquire();
+        $backend=new \MVO\Store\SqliteStore($this->directory.'/default/state.sqlite');$backend->set('application.lifecycle-proof','record',"durable\0\xff");$backend->close();
+        try{
+            $client->$ending();$client->stop();self::assertTrue($session->closed);self::assertFalse($client->isRunning());
+            $saved=$this->saved();self::assertSame($original['identityKeyPair'],$saved['identityKeyPair']);self::assertSame($original['noiseKeyPair'],$saved['noiseKeyPair']);self::assertSame($ending==='logout',$saved['revoked']??false);
+            $backend=new \MVO\Store\SqliteStore($this->directory.'/default/state.sqlite');self::assertSame("durable\0\xff",$backend->get('application.lifecycle-proof','record'));$backend->close();
+            $next=new CredentialStore($this->directory);$next->acquire();$next->close();$contender=new CredentialStore($this->directory,'neighbour');
+            try{$contender->acquire();self::fail('Released another session lock');}catch(\RuntimeException$error){self::assertStringContainsString('already in use',$error->getMessage());}finally{$contender->close();}
+        }finally{$backend->close();$other->close();}
     }
     public function testRecoveryRetainsExclusiveLockAndBacksOffRepeatedDrops(): void {
         $credentials = $this->paired(); $a = new LifecycleNodeSession(); $b = new LifecycleNodeSession(); $calls = 0;
@@ -236,6 +262,18 @@ final class WaClientLifecycleTest extends TestCase
         foreach ([1.0,3.0,7.0,15.0] as $time) { $this->time=$time; $client->poll(0); }
         self::assertSame([1.0,2.0,4.0,8.0,8.0],$delays);
     }
+}
+
+final class LifecycleTrackingStore implements \MVO\Store\KeyValueStore
+{
+    public int $closes=0;
+    public function __construct(private readonly \MVO\Store\KeyValueStore$inner){}
+    public function get(string$namespace,string$key):?string{return $this->inner->get($namespace,$key);}
+    public function set(string$namespace,string$key,string$value):void{$this->inner->set($namespace,$key,$value);}
+    public function delete(string$namespace,string$key):void{$this->inner->delete($namespace,$key);}
+    public function entries(string$namespace,int$limit=1000,string$after=''):array{return $this->inner->entries($namespace,$limit,$after);}
+    public function transaction(callable$operation):mixed{return $this->inner->transaction(fn()=>$operation($this));}
+    public function close():void{++$this->closes;$this->inner->close();}
 }
 
 final class LifecycleNodeSession implements NodeSession
