@@ -229,7 +229,7 @@ Na parte atual inspecionada, as mutações de gerenciamento de produtos usam Fac
 
 ## Meta Business Agent por QR — experimental
 
-`WaClient::businessAgent()` oferece um adaptador para 39 operações nativas recuperadas do WhatsApp Web. A instância precisa estar conectada e ser elegível ao agente. Execute chamadas no loop externo, fora de listeners, usando o mesmo dono da sessão.
+`WaClient::businessAgent()` oferece um adaptador para 40 operações nativas recuperadas do WhatsApp Web e do WhatsApp Business Android. A instância precisa estar conectada e ser elegível ao agente. Execute chamadas no loop externo, fora de listeners, usando o mesmo dono da sessão.
 
 ```php
 $agent = $client->businessAgent();
@@ -239,6 +239,19 @@ $settings = $agent->run('response-settings-get');
 $catalog = \MVO\Service\BusinessAgentService::operations();
 $reference = \MVO\Service\BusinessAgentService::source();
 ```
+
+Para mudar **uma conversa** de resposta manual para sugestões, use a operação própria do Android. As regras globais de audiência são independentes desse controle:
+
+```php
+$result = $agent->run('conversation-mode', [
+    'phone_number' => '5511000000000',
+    'consumer_lid' => '77770000000', // LID real confirmado para esse contato
+    'thread_status' => 'suggested_replies',
+    'suggested_replies_enabled' => true,
+]);
+```
+
+O documento `UpdateWhatsAppAIRepliesStatus` e seu campo booleano foram recuperados do WhatsApp Business Android 2.26.42.70; a origem e o digest estão no catálogo. A operação preserva o controle legado `conversation-replies`, que oferece pausa/retomada. Sugestões não enviam mensagens automaticamente. O aceite dessa alteração foi confirmado em uma conta Business por QR em 10/12/2026; isso não confirma a exibição ou a geração de sugestões no aplicativo. O indicador de homologação completa da operação permanece falso. Não repita uma gravação de resultado incerto.
 
 `run(string $operation, array $variables = []): array` recebe o nome curto do catálogo e as variáveis nativas. O catálogo inclui consultas de status/elegibilidade/conhecimento/configurações, controle de respostas por conversa, conhecimento, produtos, regras, leads, audiência, horários e reengajamento. A lista fechada preserva documentos, nomes e seleções de resposta do snapshot de 12/07/2026, com origem e SHA-256 em `resources/business-agent-operations.json`. IDs podem expirar. Não aceita IDs de documento arbitrários, variáveis extras nem tokens fornecidos no payload.
 

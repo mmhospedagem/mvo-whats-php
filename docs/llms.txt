@@ -95,7 +95,7 @@ Fachadas e uploads pertencem à conexão de origem; após reconectar, obtenha os
 
 ## Meta Business Agent experimental
 
-- [Business Agent por QR](https://github.com/mmhospedagem/mvo-whats-php/blob/main/docs/BUSINESS.md#meta-business-agent-por-qr--experimental): adaptador nativo de 39 operações, autenticação compartilhada, contratos internos não recuperados e homologação remota pendente. Não representa todo o produto nem novas ferramentas MCP.
+- [Business Agent por QR](https://github.com/mmhospedagem/mvo-whats-php/blob/main/docs/BUSINESS.md#meta-business-agent-por-qr--experimental): adaptador nativo de 40 operações, autenticação compartilhada e contratos tipados quando recuperados. `conversation-mode` configura sugestões individuais com `thread_status=suggested_replies` e `suggested_replies_enabled=true`; aceite em uma conta QR, exibição no aplicativo pendente. Não representa todo o produto nem novas ferramentas MCP.
 
 A revisão acrescenta `response-settings-v2-get`, `response-settings-v2-update` e `response-settings-v2-availability`. O fetch V2 tem `kind: mutation` nativo e efeito de leitura, devolvendo `observed`. Pausa global usa `input.status=MUTED`, retomada `ENABLED`; não exclui o agente. A gravação de `input.audience_rules` substitui a lista completa. Os esquemas de entrada suportados ficam em `inputContract`, com origem em `inputContractReferences`; a ausência desse campo mantém o contrato opaco. Reengajamento só confirma quando os campos retornados coincidem com os enviados. Erros de website conservam `website_statuses`.
 

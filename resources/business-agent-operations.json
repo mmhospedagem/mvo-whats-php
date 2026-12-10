@@ -22,6 +22,45 @@
     }
   },
   "operations": {
+    "conversation-mode": {
+      "documentId": "34875429305435554",
+      "nativeName": "UpdateWhatsAppAIRepliesStatus",
+      "kind": "mutation",
+      "variables": ["consumer_lid", "phone_number", "thread_status", "suggested_replies_enabled"],
+      "response": [{
+        "kind": "linked",
+        "name": "xfb_whatsapp_smb_maiba_ai_replies_status_update",
+        "type": "XFBWhatsAppSMBBotSyncResponse",
+        "plural": false,
+        "selections": [
+          {"kind": "scalar", "name": "success"},
+          {"kind": "scalar", "name": "error_code"},
+          {"kind": "scalar", "name": "update_timestamp_ms"}
+        ]
+      }],
+      "inputContract": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["consumer_lid", "phone_number", "thread_status", "suggested_replies_enabled"],
+        "properties": {
+          "consumer_lid": {"type": "string"},
+          "phone_number": {"type": "string"},
+          "thread_status": {"type": "string", "enum": ["muted", "suggested_replies", "unmuted"]},
+          "suggested_replies_enabled": {"type": "boolean"}
+        }
+      },
+      "inputContractReferences": [{
+        "artifact": "WhatsApp Business Android 2.26.42.70",
+        "sha256": "6f6d817386c089c4b9fa3c538707ceb29ae12c413ed731257366e3edb6234b64",
+        "documentManifest": "assets/whatsapp-android-facebook-schema_client_persist_ids.json",
+        "caller": "MaibaSmbChatSettingManagerImpl.updateModeForChat",
+        "scope": "supported_native_subset"
+      }],
+      "method": "POST",
+      "path": "/business/ai/conversations/mode",
+      "summary": "Configurar sugestões de IA em uma conversa",
+      "validation": {"liveValidated": false, "date": null, "scope": "not_executed"}
+    },
     "conversation-replies": {
       "documentId": "27338647792432014",
       "nativeName": "WAWebAiAgentAutoReplyControlMutation",

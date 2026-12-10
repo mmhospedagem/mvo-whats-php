@@ -58,6 +58,33 @@ final class BusinessAgentServiceTest extends TestCase
         self::assertSame([true,false],array_column($result['data']['xfb_maiba_multi_delete_product_info_knowledge'],'success'));
     }
 
+    public function testConversationSuggestionsUseTheirOwnNativeDocumentAndBoolean():void
+    {
+        $variables=['consumer_lid'=>'77770000000','phone_number'=>'5511000000000',
+            'thread_status'=>'suggested_replies','suggested_replies_enabled'=>true];
+        $service=new BusinessAgentService(static function(string $document,array $actual)use($variables):array{
+            self::assertSame('34875429305435554',$document);self::assertSame($variables,$actual);
+            return ['xfb_whatsapp_smb_maiba_ai_replies_status_update'=>[
+                'success'=>true,'error_code'=>null,'update_timestamp_ms'=>'1796940700000','private'=>'PRIVATE']];
+        });
+        $result=$service->run('conversation-mode',$variables);
+        self::assertSame('accepted',$result['outcome']);
+        self::assertStringNotContainsString('PRIVATE',json_encode($result,JSON_THROW_ON_ERROR));
+    }
+
+    public function testInvalidConversationModeFailsBeforeAuthentication():void
+    {
+        $calls=0;$service=new BusinessAgentService(static function()use(&$calls):array{++$calls;return [];});
+        $valid=['consumer_lid'=>'77770000000','phone_number'=>'5511000000000',
+            'thread_status'=>'suggested_replies','suggested_replies_enabled'=>true];
+        foreach([array_diff_key($valid,['suggested_replies_enabled'=>true]),
+            array_replace($valid,['thread_status'=>'ENABLED']),array_replace($valid,['suggested_replies_enabled'=>'true'])]as$input){
+            try{$service->run('conversation-mode',$input);self::fail('Invalid native conversation mode accepted');}
+            catch(\InvalidArgumentException){self::addToAssertionCount(1);}
+        }
+        self::assertSame(0,$calls);
+    }
+
     public function testAnHttpResponseWithoutExplicitMutationConfirmationStaysUnknown():void
     {
         $service=new BusinessAgentService(static fn():array=>['xfb_meta_ai_biz_agent_wa_update_reengagement'=>['enabled'=>false,'amount'=>0]]);
