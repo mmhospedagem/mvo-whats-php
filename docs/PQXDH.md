@@ -26,6 +26,8 @@ $state = $client->message()->postQuantum()->status();
 
 Mantenha `poll()` ou `run()` ativo. O primeiro upload pode ocorrer depois da sincronização das propriedades. O preenchimento posterior do pool espera o fim da retomada offline. Ausência de suporte KEM não anuncia `pqsupport`, não envia chaves Kyber e mantém a emissão clássica v3.
 
+O cache das propriedades registra uma assinatura do catálogo reconhecido pela lib. Ao atualizar o catálogo, ou abrir um cache anterior a esse controle, a próxima consulta pede as propriedades completas, sem reaproveitar o hash de delta antigo. Os valores conhecidos e o cache durável são preservados se essa consulta falhar; nenhuma opção é habilitada por essa renovação.
+
 ## Sessões, chaves e recuperação
 
 Os ratchets clássicos ficam em `signal.sessions`; os pós-quânticos, em `signal.pq.sessions`. Ambos verificam a mesma identidade confiável em `signal.identities`. O SDK não substitui uma identidade alterada automaticamente. O endereço de transporte continua sendo o JID real: não publique identificadores internos de armazenamento como destinos.

@@ -23,6 +23,7 @@ final class AbPropsService
     private ?int $refreshId=null;
     private float $nextSync=0;
     private bool $syncing=false;
+    private readonly string $catalogueHash;
 
     /** @param callable(BinaryNode,float):BinaryNode $query
      * @param callable():float|null $clock */
@@ -30,10 +31,14 @@ final class AbPropsService
     {
         $this->query=\Closure::fromCallable($query);$this->clock=$clock===null ? static fn():float=>microtime(true) : \Closure::fromCallable($clock);
         foreach(self::catalogue() as $name=>$spec)$this->names[$spec['code']]=$name;
+        $this->catalogueHash=hash('sha256',json_encode(self::catalogue(),JSON_THROW_ON_ERROR));
         $bytes=$store?->get('abprops','state');
         if($bytes!==null){$state=BinaryData::decode($bytes);if(!is_array($state))throw new \UnexpectedValueException('Invalid AbProps state');
             foreach($state['values'] ?? [] as $name=>$value)if(isset(self::catalogue()[$name]) && (is_bool($value)||is_int($value)||is_float($value)||is_string($value)))$this->values[$name]=$value;
-            $this->hash=is_string($state['hash'] ?? null) ? $state['hash'] : null;$this->abKey=is_string($state['abKey'] ?? null) ? $state['abKey'] : null;$this->refreshId=is_int($state['refreshId'] ?? null) ? $state['refreshId'] : null;}
+            $this->hash=is_string($state['hash'] ?? null) ? $state['hash'] : null;$this->abKey=is_string($state['abKey'] ?? null) ? $state['abKey'] : null;$this->refreshId=is_int($state['refreshId'] ?? null) ? $state['refreshId'] : null;
+            // An old delta hash cannot recover newly recognized experiment codes.
+            // Keep known values until a successful full query replaces the cache.
+            if(($state['catalogueHash']??null)!==$this->catalogueHash){$this->hash=null;$this->refreshId=null;}}
     }
     /** @return array<string,array{code:int,type:string,defaultValue:bool|int|float|string}> */
     public static function catalogue():array
@@ -66,7 +71,7 @@ final class AbPropsService
             if(!ctype_digit($code) || !isset($this->names[(int)$code]))continue;$name=$this->names[(int)$code];$spec=self::catalogue()[$name];$values[$name]=self::parse($prop->attrs['config_value'] ?? null,$spec['type'],$spec['defaultValue']);$applied++;}
         $hash=$props?->attrs['hash'] ?? $this->hash;$abKey=$props?->attrs['ab_key'] ?? $this->abKey;$id=$props?->attrs['refresh_id'] ?? null;$refreshId=$id!==null && ctype_digit($id) ? (int)$id : $this->refreshId;
         $raw=$props?->attrs['refresh'] ?? '';$refresh=preg_match('/^-?\d+$/D',$raw) ? max(600,min(604800,(int)$raw)) : 86400;
-        $this->store?->set('abprops','state',BinaryData::encode(['values'=>$values,'hash'=>$hash,'abKey'=>$abKey,'refreshId'=>$refreshId]));
+        $this->store?->set('abprops','state',BinaryData::encode(['values'=>$values,'hash'=>$hash,'abKey'=>$abKey,'refreshId'=>$refreshId,'catalogueHash'=>$this->catalogueHash]));
         $this->values=$values;$this->hash=$hash;$this->abKey=$abKey;$this->refreshId=$refreshId;$this->nextSync=($this->clock)()+$refresh;
         return ['received'=>$received,'applied'=>$applied,'isDelta'=>$delta,'refresh'=>$refresh];
     }
