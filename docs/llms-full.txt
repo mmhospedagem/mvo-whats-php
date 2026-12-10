@@ -1,5 +1,8 @@
 # MVO Whats PHP — contexto completo para LLMs
 
+PQXDH e vídeo (2026-12-10): Signal v4 híbrido com ML-KEM-1024 opcional via FFI/OpenSSL 3.5+, condicionado a pq_keys_upload e pq_1on1_message_enabled do servidor. Ratchets clássicos/PQ separados, confiança compartilhada, upload durável e retries sem aceitar assinaturas adulteradas; sem provedor, emissão clássica v3. Consulte docs/PQXDH.md. voip_video_frame acrescenta rotation (0..3 quartos de volta anti-horários, null antes da primeira informação); voip()->requestVideoKeyFrame(callId, ssrc?) pede PLI/FIR, com janela de 500 ms por fluxo, sem abrir mídia. Testes locais não homologam contas ou videochamadas reais.
+
+
 Fechamento de stores (2026-12-08): close() é idempotente, preserva registros e recusa transações ativas; SQLite fechado falha com LogicException. Falha de inicialização antes de MessageService libera o backend. O serviço mantém fechamento diferido para operações em andamento. Testes de todos os backends verificam IDs literais, namespaces, reabertura e rollback; logout conserva o contrato PHP de identidade revogada, sem apagar outras sessões. Nenhuma varredura Redis ou TTL Signal foi introduzido. Veja docs/STORES.md.
 
 Compatibilidade whatsmeow (2026-12-07): AppState respeita 429/backoff persistido por coleção; downloads abortam em MediaIntegrityException, mantendo failover para HTTP transitório. Uploads têm diagnóstico HTTP/host e código numérico sem texto privado. accountLimits()->query() consulta cotas e timelock somente de leitura, com disponibilidade parcial e sendPermissionInferred=false. contact_number_changed/contact_username_changed são eventos do servidor deduplicados, sem mesclar CRM ou mover ratchets. Mensagens/recibos podem conter senderUsername; grupos, authorUsername e pedidos de entrada; chamadas, callerUsername e username/phoneNumber nos participantes. ACK phash divergente gera participantHashMismatch e message_delivery_warning, sem replay integral; a próxima mensagem redistribui chaves. Recibos de retry incluem códigos Signal tipados. Comunidades solicitam chat geral por padrão, com opt-out createGeneralChat=false. Testes locais, sem homologação em contas reais nesta revisão. Consulte docs/COMPATIBILIDADE-WHATSMEOW.md.
@@ -555,3 +558,77 @@ Validação posterior em 24/11/2026: 17 operações nativas confirmadas em uma c
 `ContentDecoder::interactiveResponse(array $message)` / `InteractiveResponse::parse()` normalizam botões, listas, templates/carrosséis e native flows sem alterar o protobuf. Campos comuns: type, id, text, quotedId, quotedParticipant, quotedRemoteJid; template inclui index/carouselCardIndex, native_flow inclui name/version/paramsJson/params. Ausências são null; IDs não são convertidos em números. params preserva objetos JSON e inteiros grandes como strings, limitado a 256 KiB/profundidade 32; inválidos mantêm o JSON bruto. Eventos/replays/histórico recompõem a projeção do proto, sem persistir stdClass no codec binário. Os parsers especializados de Flow/formulários permanecem.
 
 `ButtonsBuilder::build()` aceita o formato legado e botões estruturados quick_reply/cta_url/cta_call/cta_copy/single_select/send_location; `NativeFlowButton::build()` monta um botão. `ButtonsBuilder::diagnostics()` / `NativeFlowButton::diagnostics()` avisam sobre mistura de grupos ou excesso de 10 respostas rápidas/3 outras ações, sem bloquear o formato raw. Listas preservam product_list no companion por compatibilidade QR (single_select foi recusado com 405 em sessão real); listCompanionMode=by-type é opt-in experimental para mapear conforme listType; respostas native flow incluem enc.native_flow_name também no retry por aparelho. Envelope biz e versão de botões existentes preservados. Contratos e exemplos em docs/COMPATIBILIDADE-BOTOES.md; validação local não comprova renderização em aparelhos reais.
+
+
+---
+
+# Signal v4 e criptografia híbrida PQXDH
+
+O SDK implementa PQXDH para sessões individuais de aparelhos LID: X25519/X3DH, ML-KEM-1024 e Double Ratchet. A adaptação segue o [commit e81eeded da Zapo](https://github.com/vinikjkkj/zapo/commit/e81eededaf21788d022dca9170971db34ce06a69). As sessões Signal v3 continuam disponíveis com o formato clássico.
+
+## Requisitos e ativação
+
+O caminho pós-quântico exige PHP FFI e uma biblioteca OpenSSL 3.5 ou posterior com ML-KEM-1024. Configure `MVO_MLKEM_LIBRARY` com o caminho da biblioteca nativa para o sistema do worker, por exemplo `/opt/mvo/native/libcrypto.so.3` no Linux ou `C:\mvo\native\libcrypto-3-x64.dll` no Windows. Use uma instalação confiável e mantenha suas dependências ao lado da biblioteca. Não substitua a biblioteca global usada pelo PHP ou por outros serviços. Depois de configurar ou atualizar o provedor, reinicie os workers para refazer a descoberta.
+
+Sem essa variável, a descoberta usa `libcrypto.so.3` no Linux e `libcrypto-3-x64.dll` no Windows. Uma biblioteca que não implementa ML-KEM deixa o caminho PQ desabilitado. A extensão OpenSSL do PHP pode continuar usando sua versão existente; as operações KEM usam a biblioteca carregada por FFI. Não há processo Node.js nesse caminho.
+
+As duas propriedades do servidor também precisam estar habilitadas:
+
+| Propriedade | Código | Padrão |
+| --- | --- | --- |
+| `pq_keys_upload` | 21198 | `false` |
+| `pq_1on1_message_enabled` | 24160 | `false` |
+| `pq_batch_upload_size` | 21201 | `10` |
+| `pq_max_keys_on_server` | 21200 | `200` |
+
+O SDK lê essas propriedades sincronizadas pelo `AbPropsService`; não inventa habilitação para a conta. O upload é limitado a 1.000 chaves por lote e 10.000 no provisionamento, mesmo que o servidor anuncie valores superiores. Em uma conta autenticada, consulte somente o estado público:
+
+```php
+$state = $client->message()->postQuantum()->status();
+// runtimeSupported, keyUploadEnabled, oneToOneEnabled, migrated
+```
+
+Mantenha `poll()` ou `run()` ativo. O primeiro upload pode ocorrer depois da sincronização das propriedades. O preenchimento posterior do pool espera o fim da retomada offline. Ausência de suporte KEM não anuncia `pqsupport`, não envia chaves Kyber e mantém a emissão clássica v3.
+
+## Sessões, chaves e recuperação
+
+Os ratchets clássicos ficam em `signal.sessions`; os pós-quânticos, em `signal.pq.sessions`. Ambos verificam a mesma identidade confiável em `signal.identities`. O SDK não substitui uma identidade alterada automaticamente. O endereço de transporte continua sendo o JID real: não publique identificadores internos de armazenamento como destinos.
+
+As chaves Kyber ficam em `signal.kyber-prekeys`. A assinatura cobre os 1.568 bytes da chave pública sem prefixo Signal. A chave privada é PKCS#8 opaca; somente a chave pública, a assinatura e o ID vão no protocolo. O estado usa as transações dos backends SQLite, PDO, Redis e Mongo existentes, sem uma nova tabela SQL específica.
+
+O SDK persiste os pares antes do upload, envia `pq_last_resort_key` com `pq_list` e repõe lotes com `op mode="add"`. Notificações `pq_count` agendam trabalho para o loop. Um upload clássico completo invalida a marca de migração PQ e inicia um novo provisionamento posterior. Falhas e ACKs incertos mantêm os pares privados; um lote com resultado incerto não é reapresentado como se nunca tivesse sido usado. Um ACK negativo remove somente o lote recém-gerado.
+
+Chaves de uso único só são consumidas na mesma transação da mensagem autenticada e da sessão persistida. Uma falha de MAC ou de persistência mantém o estado anterior. A chave de último recurso continua reutilizável; até oito gerações recentes são retidas.
+
+O codec lê versões 3 e 4, preserva os bytes recebidos para verificar o MAC e exige os dois campos Kyber quando presentes. O envio usa a versão da sessão selecionada, inclusive depois de restaurá-la. A política de seleção continua obedecendo às propriedades do servidor. Quando qualquer portador `enc` da mensagem declara `session_type="pq"`, os seus portadores Signal usam o escopo PQ, conforme essa versão da Zapo.
+
+O envio PQ não é selecionado para aparelhos da própria conta nem para o aparelho hospedado de ID 99. Em grupos, a distribuição individual de sender keys pode usar PQ; o conteúdo `skmsg` mantém seu protocolo. A distribuição de chaves de sinalização de chamadas continua clássica.
+
+## Retries
+
+Recibos de retry para outra conta podem incluir uma `pqkey` persistida. Uma resposta com chaves válidas renova a sessão apropriada; um bundle sem Kyber volta à sessão clássica. As chaves exatas de um reenvio já preparado são preservadas quando seu resultado é incerto.
+
+A adaptação PHP rejeita uma assinatura Kyber inválida e mantém as sessões anteriores. Não usa esse erro de autenticação como autorização para um downgrade automático. A política existente de recusa de identidades alteradas também permanece ativa.
+
+## Evidências e limites
+
+Os testes decifram os vetores públicos do WhatsApp Web publicados pela Zapo, exercitam mensagens e respostas pelos serviços PHP, reabertura da sessão, adulteração, consumo atômico, uploads, retries e o caminho sem provedor opcional. O backend OpenSSL 3.5 é executado de fato nesses testes quando disponível; o teste falha se `MVO_MLKEM_LIBRARY` aponta para uma instalação configurada que não funciona.
+
+Essas evidências locais não comprovam disponibilidade do recurso em uma conta real nem a resolução de um incidente específico de recebimento. A validação remota exige o provedor no worker, as propriedades da conta e uma mensagem nova recebida pelo WhatsApp.
+
+
+
+`voip_video_frame` inclui `rotation`: `0`, `1`, `2` ou `3` quartos de volta no sentido anti-horário para aplicar à imagem decodificada. O valor é `null` até o primeiro elemento de frame-info e permanece por SSRC quando o pacote seguinte não o informa. São reconhecidos os perfis RTP `0xDEBE` e `0xBEDE`. A rotação é associada ao quadro que a carregou, inclusive quando o pacote de outro quadro conclui a reconstituição do anterior. A biblioteca expõe os metadados; não gira os bytes H.264.
+
+Depois de obter o ID de uma chamada existente e de configurar sua mídia explicitamente, o consumidor pode pedir uma imagem completa:
+
+```php
+$sent = $client->voip()->requestVideoKeyFrame($callId); // todos os fluxos ainda conhecidos
+$sent = $client->voip()->requestVideoKeyFrame($callId, $ssrc); // somente um fluxo
+```
+
+O mesmo método existe em `CallMediaEngine`, `MediaSession` e `GroupMediaSession`, sem o parâmetro de chamada nessas classes. O pedido usa PLI/FIR e compartilha o histórico de feedback com os pedidos automáticos. A janela externa é de 500 ms por fluxo; falhas de envio não iniciam essa janela. `0` é um SSRC válido. Em grupos, informe o SSRC para não solicitar quadros a todos os participantes.
+
+`true` significa que pelo menos um pacote de feedback foi enviado; não comprova recepção/renderização. `false` indica ausência de mídia local/fluxos, SSRC desconhecido, janela ainda ativa ou envio recusado. Uma chamada desconhecida gera exceção. O pedido não cria mídia, abre sockets nem carrega codecs. Testes locais de RTP/SRTCP e dos buffers da API não homologam rotação ou recuperação em videochamadas reais.
+
+Adaptações: [rotação e312fb19](https://github.com/vinikjkkj/zapo/commit/e312fb190a7db3c29939076498211d721bd61950), [solicitação 5c7402c1](https://github.com/vinikjkkj/zapo/commit/5c7402c119a50bf4d3e67f79073e67084e5cd1c3).

@@ -5,6 +5,19 @@ namespace MVO\Voip;
 final class Rtp
 {
     public const EXTENSION_PROFILE=0xdebe;
+    /** RFC 8285 one-byte elements under either recognized profile; malformed padding terminates scanning. */
+    public static function extensionElement(?int $profile,?string $data,int $elementId):?string
+    {
+        if(!in_array($profile,[self::EXTENSION_PROFILE,0xbede],true)||$data===null||$elementId<1||$elementId>14)return null;
+        for($offset=0,$total=strlen($data);$offset<$total;){
+            $header=ord($data[$offset++]);if($header===0)continue;$id=$header>>4;
+            if($id===0||$id===15)return null;$length=($header&15)+1;if($offset+$length>$total)return null;
+            if($id===$elementId)return substr($data,$offset,$length);$offset+=$length;
+        }
+        return null;
+    }
+    /** Quarter turns counter-clockwise to apply to the decoded picture; null means no update. */
+    public static function videoRotation(?int $profile,?string $data):?int{$info=self::extensionElement($profile,$data,3);return $info===null?null:ord($info[0])&3;}
     /** Frame information, transport sequence and optional FastREMB, padded to RTP words. */
     public static function videoExtension(bool $keyFrame,bool $firstPacket,int $frameNumber,int $transportSequence,int $receiverEstimate=0):string
     {

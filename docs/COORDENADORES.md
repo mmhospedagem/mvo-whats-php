@@ -15,3 +15,7 @@ A primeira execução registra a idade da signed-prekey sem girar uma chave rec�
 Os testes locais verificam protocolo, full/delta, persistência, limites de bucket, recusa/retomada de IQ, digest divergente, backoff e mensagens cifradas com a signed-prekey anterior.
 
 A validação real autorizada posterior retomou a sessão `default` sem QR, preservou as mesmas identidades e recebeu configuração A/B autenticada. O digest remoto foi validado com `valid=true`, `reason=ok` e 812 pré-chaves; não houve erros de serviço nem envio de mensagens de teste. Não foi forçada rotação de signed-prekey, aberta chamada ou ativado hardware. Tokens, cenários de recuperação por divergência e giro de chaves continuam cobertos pelos testes locais, sem equivalência presumida a essa consulta real.
+
+## Provisionamento PQXDH
+
+`message()->postQuantum()->status()` expõe somente suporte do runtime, política do servidor e a marca de migração. O loop provisiona e repõe chaves depois do upload clássico; a recepção de `pq_count` apenas agenda trabalho. `pq_keys_upload` e `pq_1on1_message_enabled` permanecem falsos por padrão. O pool usa os limites anunciados de lote/servidor, com limites locais. Veja [PQXDH](PQXDH.md) para bibliotecas nativas, persistência e resultados incertos.

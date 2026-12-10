@@ -6,7 +6,7 @@ use MVO\Protocol\{BinaryCodec,BinaryData,BinaryNode,Jid,SchemaCodec};
 use MVO\Media\{MediaTransfer,MediaExpiredException};
 use MVO\History\{AlbumInbox,HistoryService,InteractionStore,StatusStore};
 use MVO\Signal\{SignalProtocol,SignalStore};
-use MVO\Service\{IdentityService,PassiveTasksService,TrustedContactTokenService};
+use MVO\Service\{IdentityService,PassiveTasksService,TrustedContactTokenService,PostQuantumService};
 
 /** Durable native PHP direct/group messaging and encrypted media transfer. */
 final class MessageService
@@ -28,6 +28,8 @@ final class MessageService
      * @var array<string,true> */
     private array $projectingOutgoing=[];
     private bool $preKeysPending = false;
+    private bool $uploadingPreKeys=false;
+    private readonly PostQuantumService $postQuantum;
     private int $operationDepth = 0;
     private bool $closeRequested = false;
     /**
@@ -62,6 +64,8 @@ final class MessageService
      * @param \Closure(float):void|null $pump Advances incoming notifications while awaiting media reupload.
      *
      * @param \Closure(string):string|null $usernameResolver Resolves usernames to authenticated account JIDs.
+     * @param (\Closure(string):(bool|int|float|string))|null $abConfig Server-controlled experiments.
+     * @param \Closure():bool|null $offlineComplete
      */
     public function __construct(
         private readonly SignalProtocol $signal,
@@ -76,12 +80,15 @@ final class MessageService
         private readonly ?\Closure $usernameResolver = null,
         ?\MVO\History\HistorySyncSink $historySink = null,
         bool $historyPersist = true,
+        ?\Closure $abConfig=null,
+        private readonly ?\Closure $offlineComplete=null,
     ) {
+        $this->postQuantum=new PostQuantumService($store,$signal,$abConfig??static fn(string $name):bool=>false,$getCredentials,$query,$emit);
         $this->media = $media ?? new MediaTransfer(fn(BinaryNode $node):BinaryNode => ($this->query)($node,30.0));
         $this->groups = new GroupTransport($signal,$store,$query,
             fn(array $users):array => $this->discoverDevices($users),
             function(array $devices):void { $this->ensureSessions($devices); },
-            $getCredentials,fn(string $jid):string => $this->sessionJid($jid,($this->getCredentials)()));
+            $getCredentials,fn(string $jid):string => $this->sessionJid($jid,($this->getCredentials)()),$this->postQuantum);
         $this->receipts = new ReceiptQueue($store,function(BinaryNode $node) use($sendNode):void {
             $sendNode($node);
             $this->recordStatusReadReceipt($node);
@@ -99,6 +106,7 @@ final class MessageService
     private function albums():AlbumInbox { return $this->albumInbox??=new AlbumInbox($this->store); }
     public function privacyTokens():TrustedContactTokenService {return $this->privacyTokens;}
     public function passiveTasks():PassiveTasksService {return $this->passiveTasks;}
+    public function postQuantum():PostQuantumService{return $this->postQuantum;}
     public function setGroupStatusGuard(?callable $guard):void{$this->groupStatusGuard=$guard===null?null:\Closure::fromCallable($guard);}
     /** Refresh every requested device from authenticated server bundles in one transaction.
      * Existing sessions and trusted identities survive a missing/invalid bundle or a network failure.
@@ -157,7 +165,7 @@ final class MessageService
             $key=hash('sha256',BinaryData::encode([$canonical,$paddedMessage]));
             $cached=$this->store->get('call-key-envelopes',$key);
             if ($cached!==null) return self::decodeCallEnvelope($cached);
-            $this->ensureSessions($canonical); $credentials=($this->getCredentials)();
+            $this->ensureSessions($canonical,allowPq:false); $credentials=($this->getCredentials)();
             return $this->store->transaction(function() use($canonical,$paddedMessage,$credentials,$key):array {
                 $nodes=[]; $identity=false; $codec=new BinaryCodec(); $stored=[];
                 foreach ($canonical as $device) {
@@ -327,6 +335,11 @@ final class MessageService
 
     private function initializeInternal(): void
     {
+        if($this->uploadingPreKeys||$this->postQuantum->busy()){$this->preKeysPending=true;return;}
+        $this->uploadingPreKeys=true;try{$this->uploadClassicPreKeys();}finally{$this->uploadingPreKeys=false;}
+    }
+    private function uploadClassicPreKeys():void
+    {
         $credentials = ($this->getCredentials)();
         $keys = $this->store->pendingPreKeys();
         if (($credentials['serverHasPreKeys'] ?? false) === true && $keys === [] && !$this->preKeysPending) return;
@@ -340,6 +353,7 @@ final class MessageService
             ]), $keys)),
             self::signedKeyNode($credentials['signedPreKey']),
         ];
+        $this->postQuantum->invalidateAfterClassicUpload();
         $response = ($this->query)(new BinaryNode('iq', ['type'=>'set','to'=>'s.whatsapp.net','xmlns'=>'encrypt'], $children), 30);
         self::assertIq($response);
         $this->store->markPreKeysUploaded(array_column($keys, 'id'));
@@ -361,6 +375,7 @@ final class MessageService
             $this->drainRecipientRetries();
             try{$this->privacyTokens->drainPending();}catch(\Throwable $e){($this->emit)('service_error',['operation'=>'privacy.issueToken','error'=>$e->getMessage()]);}
             try{$this->passiveTasks->tick();}catch(\Throwable $e){($this->emit)('service_error',['operation'=>'signal.digest','error'=>$e->getMessage()]);}
+            $this->postQuantum->tick($this->preKeysPending||$this->uploadingPreKeys,$this->offlineComplete===null||($this->offlineComplete)());
         });
     }
 
@@ -951,10 +966,11 @@ final class MessageService
             $participants = []; $needsIdentity = false;
             foreach ($fanout as $device) {
                 $body = $this->isOwn($device, $credentials) ? MessageCodec::deviceSent($message, $to) : $message;
-                $encrypted = $this->signal->encrypt($this->sessionJid($device, $credentials), MessageCodec::pad($body));
+                $session=$this->sessionJid($device,$credentials);$pq=$this->postQuantum->useSession($session);
+                $encrypted = $this->signal->encrypt($session, MessageCodec::pad($body),$pq);
                 $needsIdentity = $needsIdentity || $encrypted['type'] === 'pkmsg';
                 $participants[] = new BinaryNode('to', ['jid'=>$device], [
-                    new BinaryNode('enc', ['v'=>'2','type'=>$encrypted['type']], $encrypted['ciphertext'])
+                    new BinaryNode('enc', ['v'=>'2','type'=>$encrypted['type'],...($pq?['session_type'=>'pq']:[])], $encrypted['ciphertext'])
                 ]);
             }
             $children = [new BinaryNode('participants', [], $participants)];
@@ -1403,6 +1419,7 @@ final class MessageService
         if ($this->receipts->handleAck($node)) return true;
         if($this->handleLateNativeScheduleAck($node))return true;
         if ($node->tag === 'notification') {
+            $this->postQuantum->handleNode($node);
             $this->privacyTokens->handleNode($node);$this->passiveTasks->handleNode($node);
             if ($this->mediaRetry->handleNotification($node)) { $this->ack($node,'notification'); return true; }
             if (($node->attrs['type'] ?? '') === 'encrypt') {
@@ -1561,20 +1578,27 @@ final class MessageService
                 if (!isset($job['prepared'])) {
                     $credentials=($this->getCredentials)(); $session=$this->sessionJid($job['requester'],$credentials);
                     $registration=self::uint(self::nodeBytes($request->child('registration'),4));
-                    $existing=$this->store->getSession($session);
+                    $existing=$this->store->getSession($session,$this->postQuantum->useSession($session));
                     $offline=isset($request->attrs['offline']);
                     if ($offline && ($existing===null || $existing['remoteRegistration']!==$registration)) throw new \UnexpectedValueException('Offline retry registration mismatch');
                     $bundle=$this->retryKeyBundle($request,$registration);
-                    if ($bundle===null) $this->ensureSessions([$job['requester']],$existing===null || $existing['remoteRegistration']!==$registration || $job['count']>=3,$registration);
-                    $job=$this->store->transaction(function() use($job,$record,$credentials,$session,$bundle,$key):array {
+                    if ($bundle===null) $this->ensureSessions([$job['requester']],$existing===null || $existing['remoteRegistration']!==$registration || $job['count']>=3,$registration,false);
+                    $job=$this->store->transaction(function() use($job,$record,$credentials,$session,$bundle,$key,$registration):array {
                         if ($bundle!==null) $this->signal->ensureSession($session,$bundle,true);
+                        if($this->postQuantum->eligible($session)){
+                            if($bundle!==null&&$this->postQuantum->oneToOneEnabled()){
+                                $this->store->deleteSession($session,true);
+                                if(isset($bundle['kyberKey'],$bundle['preKey']))$this->signal->ensureSession($session,$bundle,true,true);
+                            }elseif($bundle===null&&($old=$this->store->getSession($session,true))!==null&&($old['remoteRegistration']!==$registration||$job['count']>=3))$this->store->deleteSession($session,true);
+                        }
+                        $pq=$this->postQuantum->useSession($session);
                         $plain=base64_decode($record['plaintext'],true);
                         $original=base64_decode($record['node'],true);
                         if ($plain===false || $original===false) throw new \UnexpectedValueException('Invalid retry plaintext');
                         $original=(new BinaryCodec())->decode($original);
                         $to=$record['metadata']['to']; $group=str_ends_with($to,'@g.us') || str_ends_with($to,'@broadcast');
                         $body=$this->isOwn($job['requester'],$credentials) ? MessageCodec::deviceSent($plain,$to) : $plain;
-                        $encrypted=$this->signal->encrypt($session,MessageCodec::pad($body));
+                        $encrypted=$this->signal->encrypt($session,MessageCodec::pad($body),$pq);
                         $attrs=[...$original->attrs,'to'=>$group ? $to : $job['requester'],'id'=>$job['id']];
                         unset($attrs['phash'],$attrs['peer_recipient_pn']);
                         if ($group) {
@@ -1582,7 +1606,7 @@ final class MessageService
                             if (str_ends_with($to,'@g.us')) $attrs['addressing_mode']=Jid::parse($job['requester'])->server==='lid' ? 'lid' : 'pn';
                             $this->groups->forgetDistribution($to,$record['author'],$job['requester']);
                         }
-                        $encAttrs=['v'=>'2','type'=>$encrypted['type'],'count'=>(string)$job['count']];
+                        $encAttrs=['v'=>'2','type'=>$encrypted['type'],'count'=>(string)$job['count'],...($pq?['session_type'=>'pq']:[])];
                         if(isset($record['metadata']['nativeSchedule']))$encAttrs['decrypt-fail']='hide';
                         foreach (self::children($original,'enc') as $enc) foreach(['mediatype','native_flow_name'] as $field) if(isset($enc->attrs[$field]))$encAttrs[$field]=$enc->attrs[$field];
                         foreach (self::children($original->child('participants'),'to') as $participant) {
@@ -1682,6 +1706,7 @@ final class MessageService
             'signedPreKey'=>['id'=>self::uint(self::nodeBytes($signed?->child('id'),3)),
                 'public'=>self::nodeBytes($signed?->child('value'),32),'signature'=>self::nodeBytes($signed?->child('signature'),64)]];
         if ($pre!==null) $bundle['preKey']=['id'=>self::uint(self::nodeBytes($pre->child('id'),3)),'public'=>self::nodeBytes($pre->child('value'),32)];
+        if($this->postQuantum->oneToOneEnabled()&&($kyber=self::kyberBundle($keys,true))!==null)$bundle['kyberKey']=$kyber;
         return $bundle;
     }
 
@@ -1761,10 +1786,11 @@ final class MessageService
         if ($this->handleUnavailableMessage($node,$address,$senderAddress,$credentials)) return;
         $sender = $this->sessionJid((string) $senderAddress, $credentials);
         $senderAlias = $this->incomingAlias($node, $senderAddress);
+        $postQuantum=false;foreach(self::children($node,'enc')as$carrier)if(($carrier->attrs['session_type']??'')==='pq')$postQuantum=true;
         // Old PN-addressed sessions may receive their first reply in LID form.
         // Authenticate against the established session before migrating its alias.
         $senders=[$sender];
-        foreach([(string)$senderAddress,$senderAlias]as$candidate)if($candidate!==null&&$this->signal->hasSession($candidate))$senders[]=$candidate;
+        foreach([(string)$senderAddress,$senderAlias]as$candidate)if($candidate!==null&&$this->signal->hasSession($candidate,$postQuantum))$senders[]=$candidate;
         $senders=array_values(array_unique($senders));
         $decoded = null; $failure = false; $unsupported = false; $retryReason=0;
         $msmsgNodes=array_values(array_filter(self::children($node,'enc'),static fn(BinaryNode $enc):bool=>($enc->attrs['type'] ?? '')==='msmsg'));
@@ -1784,7 +1810,7 @@ final class MessageService
             if (!$multi && (!in_array($type, ['msg','pkmsg','msmsg'], true) || !is_string($enc->content))) { $unsupported = true; continue; }
             foreach($senders as$sender){
             try {
-                $decoded = $this->store->transaction(function () use ($sender, $type, $enc, $dedup, $senderAlias, $address, $senderAddress, $node, $credentials): array {
+                $decoded = $this->store->transaction(function () use ($sender, $type, $enc, $dedup, $senderAlias, $address, $senderAddress, $node, $credentials,$postQuantum): array {
                     if ($type==='msmsg') {
                         if (!is_string($enc->content)) throw new \UnexpectedValueException('Missing msmsg bytes');
                         $secret=\MVO\Protocol\SchemaCodec::decode('MessageSecretMessage',$enc->content);
@@ -1794,7 +1820,7 @@ final class MessageService
                         $raw = $this->groups->processIncoming($enc,$sender);
                         $consumed = $raw === null;
                     } else {
-                        $raw = MessageCodec::unpad($this->signal->decrypt($sender, $type, $enc->content));
+                        $raw = MessageCodec::unpad($this->signal->decrypt($sender, $type, $enc->content,$postQuantum));
                         $consumed = $this->groups->consumeDistribution((string)$senderAddress,$raw);
                     }
                     $value = $raw === null ? ['kind'=>'internal'] : MessageCodec::decode($raw);
@@ -1818,9 +1844,9 @@ final class MessageService
                     // Neither aliases nor cryptographic state may be learned before Signal/AEAD authenticates.
                     if ($senderAlias !== null) {
                         $canonical = (string) $senderAddress;
-                        if ($type!=='msmsg' && $sender !== $canonical && ($state = $this->store->getSession($sender)) !== null && !$this->signal->hasSession($canonical)) {
+                        if ($type!=='msmsg' && $sender !== $canonical && ($state = $this->store->getSession($sender,$postQuantum)) !== null && !$this->signal->hasSession($canonical,$postQuantum)) {
                             $this->store->trustIdentity($canonical, $state['remoteIdentity']);
-                            $this->store->putSession($canonical, $state);
+                            $this->store->putSession($canonical, $state,$postQuantum);
                         }
                         $alias=Jid::parse($senderAlias);
                         $this->rememberMapping($senderAddress->server==='lid'?$alias->bare():$senderAddress->bare(),$senderAddress->server==='lid'?$senderAddress->bare():$alias->bare());
@@ -2215,13 +2241,16 @@ final class MessageService
     /**
      *
      * @param list<string> $devices */
-    private function ensureSessions(array $devices,bool $force=false,?int $expectedRegistration=null): void
+    private function ensureSessions(array $devices,bool $force=false,?int $expectedRegistration=null,bool $allowPq=true): void
     {
         $credentials = ($this->getCredentials)();
-        $missing = array_values(array_filter($devices, fn(string $jid):bool => $force || !$this->signal->hasSession($this->sessionJid($jid, $credentials))));
+        $pqEnabled=$allowPq&&$this->postQuantum->oneToOneEnabled();
+        $missing = array_values(array_filter($devices,function(string $jid)use($credentials,$force,$pqEnabled):bool{
+            $session=$this->sessionJid($jid,$credentials);return $force||!$this->signal->hasSession($session)||($pqEnabled&&$this->postQuantum->eligible($session)&&!$this->signal->hasSession($session,true)&&(int)($this->store->get('signal-pq-peer-cache',$session)??'0')<=time());
+        }));
         if ($missing === []) return;
         $response = ($this->query)(new BinaryNode('iq', ['type'=>'get','to'=>'s.whatsapp.net','xmlns'=>'encrypt'], [
-            new BinaryNode('key', [], array_map(static fn(string $jid):BinaryNode => new BinaryNode('user', ['jid'=>$jid]), $missing))
+            new BinaryNode('key', $pqEnabled?['pqsupport'=>'true']:[], array_map(static fn(string $jid):BinaryNode => new BinaryNode('user', ['jid'=>$jid]), $missing))
         ]), 30);
         self::assertIq($response);
         $byJid = [];
@@ -2246,11 +2275,25 @@ final class MessageService
                 $bundle['preKey'] = ['id'=>self::uint(self::nodeBytes($key->child('id'), 3)), 'public'=>self::nodeBytes($key->child('value'), 32)];
             }
             if ($expectedRegistration!==null && $bundle['registrationId']!==$expectedRegistration) throw new \UnexpectedValueException('Retry key bundle registration mismatch');
+            if($pqEnabled&&($kyber=self::kyberBundle($user))!==null)$bundle['kyberKey']=$kyber;
             $bundles[$this->sessionJid($jid,$credentials)]=$bundle;
         }
-        $this->store->transaction(function() use($bundles,$force):void {
-            foreach($bundles as$jid=>$bundle)$this->signal->ensureSession($jid,$bundle,$force);
+        $this->store->transaction(function() use($bundles,$force,$pqEnabled):void {
+            foreach($bundles as$jid=>$bundle){
+                $this->signal->ensureSession($jid,$bundle,$force);
+                if($pqEnabled&&$this->postQuantum->eligible($jid)){
+                    if(isset($bundle['kyberKey'])){$this->signal->ensureSession($jid,$bundle,$force,true);$this->store->delete('signal-pq-peer-cache',$jid);}
+                    else $this->store->set('signal-pq-peer-cache',$jid,(string)(time()+300));
+                }
+            }
         });
+    }
+
+    /** @return array{id:int,public:string,signature:string}|null */
+    private static function kyberBundle(BinaryNode $node,bool $legacyAlias=false):?array
+    {
+        $key=$node->child('pqkey')??($legacyAlias?$node->child('pq'):null);if($key===null)return null;
+        return ['id'=>self::uint(self::nodeBytes($key->child('id'),3)),'public'=>self::nodeBytes($key->child('value'),1568),'signature'=>self::nodeBytes($key->child('signature'),64)];
     }
 
     private function ack(BinaryNode $node, string $class): void
@@ -2300,6 +2343,11 @@ final class MessageService
                 new BinaryNode('key', [], [new BinaryNode('id', [], self::keyId($preKey['id'])),new BinaryNode('value', [], $preKey['public'])]),
                 self::signedKeyNode($credentials['signedPreKey'])
             ];
+            $sender=$this->sessionJid($node->attrs['participant']??$node->attrs['from'],$credentials);
+            if($this->postQuantum->oneToOneEnabled()&&$this->postQuantum->eligible($sender)){
+                $id=$this->store->reserveKyberPreKeyIds(1);$kyber=$this->signal->generateKyberPreKey($id);
+                $keyChildren[]=PostQuantumService::keyNode('pqkey',$kyber);
+            }
             if (self::needsDeviceIdentity($credentials)) $keyChildren[]=new BinaryNode('device-identity', [], self::deviceIdentity($credentials));
             $content[] = new BinaryNode('keys', [], $keyChildren);
         }

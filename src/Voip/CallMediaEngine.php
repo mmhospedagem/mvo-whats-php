@@ -21,7 +21,7 @@ final class CallMediaEngine
     private readonly \Closure $unixMs;
     /** @var array<string,array{packet:string,at:float,resends:int}> */
     private array $retransmit=[];
-    /** @var array<int,array{depacketizer:H264Depacketizer,reception:RtpReception,owner:?string,generation:int,keyFrameReceived:bool,last:?int,lastPli:float,lastNack:float,next:?int,gapSince:?float,pending:array<int,array{payload:string,timestamp:int,marker:bool}>,pendingBytes:int}> */
+    /** @var array<int,array{depacketizer:H264Depacketizer,reception:RtpReception,owner:?string,generation:int,keyFrameReceived:bool,last:?int,lastPli:float,lastNack:float,next:?int,gapSince:?float,pending:array<int,array{payload:string,timestamp:int,marker:bool,rotation:?int}>,pendingBytes:int,rotation:?int,frameRotations:array<int,?int>}> */
     private array $video=[];
     /** @var array<int,array{ssrc:int,packets:int,octets:int,timestamp:int,captureMs:float,clockRate:int}> */
     private array $outbound=[];
@@ -73,7 +73,7 @@ final class CallMediaEngine
     /**
      * @param callable(string,int,int,int,bool):string $protectPayload Advances SRTP index exactly once.
      * @param callable(string):void $sendRawEncrypted Sends the exact bytes, including retransmissions.
-     * @param callable(string):void $sendRtcp Protects/sends a plaintext RTCP compound packet.
+     * @param callable(string):mixed $sendRtcp Protects/sends RTCP; an explicit false means nothing left.
      * @param array<string,mixed> $options protectVideoPayload(payload,timestamp,pt,slot,marker,extension,profile), now,unixMs,emit,createDecoder,clock,cacheLimit,cacheMs,maxPayload,maxVideoStreams,maxAudioSenders,sendBacklog,videoProfile,reportIntervalMs,videoRembDisabled,senderSilenceMs.
      */
     public function __construct(private readonly OpusCodec $codec,callable $protectPayload,callable $sendRawEncrypted,callable $sendRtcp,array $options=[])
@@ -280,7 +280,7 @@ final class CallMediaEngine
         if($kind!=='h264') { ++$this->counts['unknownDiscarded']; return; }
         if(!isset($this->video[$ssrc])) {
             if(count($this->video)>=$this->maxVideoStreams) { unset($this->video[array_key_first($this->video)]); ++$this->counts['videoStreamsEvicted']; }
-            $this->video[$ssrc]=['depacketizer'=>new H264Depacketizer(),'reception'=>new RtpReception(90000),'owner'=>$this->audio->senderIdOf($ssrc),'generation'=>++$this->videoGeneration,'keyFrameReceived'=>false,'last'=>null,'lastPli'=>-INF,'lastNack'=>-INF,'next'=>null,'gapSince'=>null,'pending'=>[],'pendingBytes'=>0];
+            $this->video[$ssrc]=['depacketizer'=>new H264Depacketizer(),'reception'=>new RtpReception(90000),'owner'=>$this->audio->senderIdOf($ssrc),'generation'=>++$this->videoGeneration,'keyFrameReceived'=>false,'last'=>null,'lastPli'=>-INF,'lastNack'=>-INF,'next'=>null,'gapSince'=>null,'pending'=>[],'pendingBytes'=>0,'rotation'=>null,'frameRotations'=>[]];
         }
         if(!$this->autoLearn) $this->audio->observeVideo($ssrc,$sequence,$timestamp,$now);
         $stream=&$this->video[$ssrc]; $generation=$stream['generation']; $stream['reception']->observe($ssrc,$sequence,$timestamp,$now); ++$this->counts['videoReceived']; $this->videoOctets+=strlen($payload);
@@ -290,7 +290,7 @@ final class CallMediaEngine
             if($delta>1 && $delta<32768 && $now-$stream['lastNack']>=20) {
                 $lost=[]; for($i=1;$i<min($delta,129);$i++) $lost[]=($last+$i)&65535;
                 $this->control(Rtcp::nack($this->ownSsrc(),$ssrc,$lost)); ++$this->counts['nackSent']; $stream['lastNack']=$now;
-                $this->requestVideoKeyframe($ssrc,$now);
+                $this->requestAutomaticVideoKeyFrame($ssrc,$now);
                 if($this->closed || !isset($this->video[$ssrc]) || $this->video[$ssrc]['generation']!==$generation) { unset($stream); return; }
             }
         }
@@ -300,7 +300,8 @@ final class CallMediaEngine
         if(count($stream['pending'])>=256 || $stream['pendingBytes']+strlen($payload)>262144) {
             $stream['pending']=[]; $stream['pendingBytes']=0; $stream['depacketizer']->reset(); $stream['next']=$sequence; $stream['gapSince']=null;
         }
-        $stream['pending'][$sequence]=['payload'=>$payload,'timestamp'=>$timestamp,'marker'=>$packet['marker']]; $stream['pendingBytes']+=strlen($payload);
+        $rotation=Rtp::videoRotation(is_int($packet['extensionProfile']??null)?$packet['extensionProfile']:null,is_string($packet['extensionData']??null)?$packet['extensionData']:null);
+        $stream['pending'][$sequence]=['payload'=>$payload,'timestamp'=>$timestamp,'marker'=>$packet['marker'],'rotation'=>$rotation]; $stream['pendingBytes']+=strlen($payload);
         unset($stream); $this->drainVideo($ssrc,$now);
     }
 
@@ -403,14 +404,32 @@ final class CallMediaEngine
         $started=$this->audio->noteHeard($ssrc,$now);
         if($started!==null) $this->event('voip_sender_media',['senderId'=>$started,'receiving'=>true,'reason'=>'authenticated_media']);
     }
-    private function requestVideoKeyframe(int $ssrc,float $now):void
+    /** Ask one tracked SSRC, including zero, or every tracked stream. Success means feedback left. */
+    public function requestVideoKeyFrame(?int $ssrc=null):bool
     {
-        if(!isset($this->video[$ssrc]) || $now-$this->video[$ssrc]['lastPli']<300 || $now-$this->lastKeyframeRequest<300/$this->maxVideoStreams) return;
-        $generation=$this->video[$ssrc]['generation'];
-        $this->video[$ssrc]['lastPli']=$now; $this->lastKeyframeRequest=$now;
-        $this->control(Rtcp::pli($this->videoSsrc(),$ssrc,$this->whatsappVideoProfile)); ++$this->counts['pliSent'];
-        if($this->closed || !isset($this->video[$ssrc]) || $this->video[$ssrc]['generation']!==$generation) return;
-        $this->control(Rtcp::fir($this->videoSsrc(),$ssrc,$this->videoFirSequence)); ++$this->counts['firSent']; $this->videoFirSequence=($this->videoFirSequence+1)&255;
+        $this->active();if($ssrc!==null&&($ssrc<0||$ssrc>0xffffffff))throw new \InvalidArgumentException('Video SSRC must be uint32');
+        $sent=false;$now=$this->clock->now();foreach($ssrc===null?array_keys($this->video):[$ssrc]as$source){
+            if($this->closed)break;
+            if(isset($this->video[$source])&&$now-$this->video[$source]['lastPli']>=500)$sent=$this->sendKeyFrameFeedback($source,$now)||$sent;
+        }
+        return $sent;
+    }
+    private function requestAutomaticVideoKeyFrame(int $ssrc,float $now):void
+    {
+        if(!isset($this->video[$ssrc])||$now-$this->video[$ssrc]['lastPli']<300||$now-$this->lastKeyframeRequest<300/$this->maxVideoStreams)return;
+        $this->sendKeyFrameFeedback($ssrc,$now);
+    }
+    private function sendKeyFrameFeedback(int $ssrc,float $now):bool
+    {
+        $generation=$this->video[$ssrc]['generation'];$sent=false;
+        try{
+            if($this->control(Rtcp::pli($this->videoSsrc(),$ssrc,$this->whatsappVideoProfile))){++$this->counts['pliSent'];$sent=true;}
+            if(!$this->closed&&isset($this->video[$ssrc])&&$this->video[$ssrc]['generation']===$generation){
+                if($this->control(Rtcp::fir($this->videoSsrc(),$ssrc,$this->videoFirSequence))){++$this->counts['firSent'];$this->videoFirSequence=($this->videoFirSequence+1)&255;$sent=true;}
+            }
+        }catch(\Throwable){/* A failed stream must not prevent requests on another stream. */}
+        if($sent){$this->lastKeyframeRequest=$now;if(isset($this->video[$ssrc])&&$this->video[$ssrc]['generation']===$generation)$this->video[$ssrc]['lastPli']=$now;}
+        return $sent;
     }
     private function drainVideo(int $ssrc,float $now):void
     {
@@ -429,11 +448,15 @@ final class CallMediaEngine
         }
         while(isset($stream['pending'][$stream['next']])) {
             $sequence=$stream['next']; $packet=$stream['pending'][$sequence]; unset($stream['pending'][$sequence]); $stream['pendingBytes']-=strlen($packet['payload']); $stream['next']=($sequence+1)&65535; $stream['gapSince']=null;
+            if($packet['rotation']!==null)$stream['rotation']=$packet['rotation'];
+            $stream['frameRotations'][$packet['timestamp']]=$stream['rotation'];
+            while(count($stream['frameRotations'])>8)unset($stream['frameRotations'][array_key_first($stream['frameRotations'])]);
             foreach($stream['depacketizer']->push($packet['payload'],$packet['timestamp'],$packet['marker'],$sequence) as $frame) {
                 if($frame['keyFrame']) $stream['keyFrameReceived']=true;
-                if(!$stream['keyFrameReceived']) $this->requestVideoKeyframe($ssrc,$now);
+                if(!$stream['keyFrameReceived']) $this->requestAutomaticVideoKeyFrame($ssrc,$now);
                 if($this->closed || !isset($this->video[$ssrc]) || $this->video[$ssrc]['generation']!==$generation) return;
-                ++$this->counts['videoFrames']; $this->event('voip_video_frame',['ssrc'=>$ssrc,'senderId'=>$stream['owner'],'codec'=>'h264',...$frame]);
+                $rotation=$stream['frameRotations'][$frame['timestamp']]??null;unset($stream['frameRotations'][$frame['timestamp']]);
+                ++$this->counts['videoFrames']; $this->event('voip_video_frame',['ssrc'=>$ssrc,'senderId'=>$stream['owner'],'codec'=>'h264',...$frame,'rotation'=>$rotation]);
                 if($this->closed || !isset($this->video[$ssrc]) || $this->video[$ssrc]['generation']!==$generation) return;
             }
             if($this->closed || !isset($this->video[$ssrc]) || $this->video[$ssrc]['generation']!==$generation) return;
@@ -441,7 +464,7 @@ final class CallMediaEngine
         if($stream['pending']!==[]) $stream['gapSince']??=$now;
     }
     private function expireCache(float $now):void { foreach($this->retransmit as $key=>$entry) if($now-$entry['at']>$this->cacheMs) unset($this->retransmit[$key]); }
-    private function control(string $packet):void { ($this->sendControl)($packet); }
+    private function control(string $packet):bool { return ($this->sendControl)($packet)!==false; }
     /** @param array<string,mixed> $data */
     private function event(string $name,array $data):void { if($this->emit!==null) ($this->emit)($name,$data); }
     private function active():void { if($this->closed) throw new \LogicException('Call media engine is closed'); }

@@ -24,7 +24,7 @@
   },
   "suggest": {
     "ext-gd": "Miniaturas de imagens/figurinhas em PHP",
-    "ext-ffi": "WebRTC e codecs Opus/MLow nativos opcionais; requer bibliotecas C instaladas separadamente",
+    "ext-ffi": "PQXDH/ML-KEM-1024 com OpenSSL 3.5+ e WebRTC/codecs Opus/MLow opcionais; requer bibliotecas C instaladas separadamente",
     "ext-pdo_mysql": "Backend MySQL/MariaDB",
     "ext-pdo_pgsql": "Backend PostgreSQL",
     "ext-mongodb": "Backend MongoDB oficial"

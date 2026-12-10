@@ -79,12 +79,13 @@ final class SignalRatchet
         $key = $derived['messageKey'];
         $ciphertext = openssl_encrypt($plaintext,'aes-256-cbc',$key['cipherKey'],OPENSSL_RAW_DATA,$key['iv']);
         if ($ciphertext === false) throw new \RuntimeException('Signal AES-CBC encryption failed');
-        $message = SignalCodec::writeMessage($session['send']['pair']['public'],$key['index'],$session['previousCounter'],$ciphertext);
+        $version=$session['version']??3;
+        $message = SignalCodec::writeMessage($session['send']['pair']['public'],$key['index'],$session['previousCounter'],$ciphertext,$version);
         $message .= substr(Crypto::hmac($key['macKey'],$session['localIdentity'].$session['remoteIdentity'].$message),0,8);
         $type = 'msg';
         if ($session['pending'] !== null) {
             $pending = $session['pending'];
-            $message = SignalCodec::writePreKeyMessage($session['localRegistration'],$pending['preKeyId'],$pending['signedPreKeyId'],$pending['baseKey'],$session['localIdentity'],$message);
+            $message = SignalCodec::writePreKeyMessage($session['localRegistration'],$pending['preKeyId'],$pending['signedPreKeyId'],$pending['baseKey'],$session['localIdentity'],$message,$version,$pending['kyberPreKeyId']??null,$pending['kyberCiphertext']??null);
             $type = 'pkmsg';
         }
         $session['send']['index'] = $key['index']+1;

@@ -29,7 +29,8 @@ final class GroupTransport
         private readonly \Closure $discoverDevices,
         private readonly \Closure $ensureSessions,
         private readonly \Closure $getCredentials,
-        private readonly ?\Closure $sessionJid = null
+        private readonly ?\Closure $sessionJid = null,
+        private readonly ?\MVO\Service\PostQuantumService $postQuantum=null,
     ) { $this->senderKeys = new SenderKeyProtocol($store); }
 
     /**
@@ -189,8 +190,9 @@ final class GroupTransport
         foreach ($plan['devices'] as $device) {
             $bare=Jid::parse($device)->canonical()->bare();
             if (!in_array($bare,$targets,true) && $bare!==$sender) continue;
-            $enc=$this->signal->encrypt($this->sessionAddress($device),MessageCodec::pad($message)); $identity=$identity || $enc['type']==='pkmsg';
-            $attrs=['v'=>'2','type'=>$enc['type']]; if ($mediaType!==null) $attrs['mediatype']=$mediaType;
+            $session=$this->sessionAddress($device);$pq=$this->postQuantum?->useSession($session)??false;
+            $enc=$this->signal->encrypt($session,MessageCodec::pad($message),$pq); $identity=$identity || $enc['type']==='pkmsg';
+            $attrs=['v'=>'2','type'=>$enc['type'],...($pq?['session_type'=>'pq']:[])]; if ($mediaType!==null) $attrs['mediatype']=$mediaType;
             $participants[]=new BinaryNode('to',['jid'=>$device],[new BinaryNode('enc',$attrs,$enc['ciphertext'])]);
         }
         if ($participants===[]) throw new \RuntimeException('Group history audience has no devices');
@@ -221,9 +223,10 @@ final class GroupTransport
             foreach ($plan['devices'] as $device) {
                 $deviceKey = hash('sha256', $membershipKey."\0".(string)Jid::parse($device)->canonical());
                 if ($this->store->get('group-distributed', $deviceKey) === $token) continue;
-                $encrypted = $this->signal->encrypt($this->sessionAddress($device), MessageCodec::pad($distributionMessage));
+                $session=$this->sessionAddress($device);$pq=$this->postQuantum?->useSession($session)??false;
+                $encrypted = $this->signal->encrypt($session, MessageCodec::pad($distributionMessage),$pq);
                 $needsIdentity = $needsIdentity || $encrypted['type'] === 'pkmsg';
-                $participants[] = new BinaryNode('to', ['jid'=>$device], [new BinaryNode('enc', ['v'=>'2','type'=>$encrypted['type']], $encrypted['ciphertext'])]);
+                $participants[] = new BinaryNode('to', ['jid'=>$device], [new BinaryNode('enc', ['v'=>'2','type'=>$encrypted['type'],...($pq?['session_type'=>'pq']:[])], $encrypted['ciphertext'])]);
                 $pending[] = $deviceKey;
             }
             $children = [];
@@ -272,6 +275,7 @@ final class GroupTransport
         if (!in_array(Jid::parse($sender)->server, ['s.whatsapp.net','lid'], true)) throw new \UnexpectedValueException('Invalid group message participant');
         return $this->store->transaction(function () use ($group,$sender,$node,$directSessionJid):?string {
             $directContent = null; $skmsg = null; $found = false;
+            $postQuantum=false;foreach(self::children($node,'enc')as$child)if(($child->attrs['session_type']??'')==='pq')$postQuantum=true;
             foreach (self::children($node, 'enc') as $enc) {
                 $type = $enc->attrs['type'] ?? '';
                 if (!is_string($enc->content)) throw new \UnexpectedValueException('Group ciphertext is missing');
@@ -279,7 +283,7 @@ final class GroupTransport
                     if ($skmsg !== null) throw new \UnexpectedValueException('Duplicate group sender ciphertext');
                     $skmsg = $enc->content; $found = true;
                 } elseif (in_array($type, ['msg','pkmsg'], true)) {
-                    $body = MessageCodec::unpad($this->signal->decrypt($directSessionJid ?? $this->sessionAddress($sender), $type, $enc->content));
+                    $body = MessageCodec::unpad($this->signal->decrypt($directSessionJid ?? $this->sessionAddress($sender), $type, $enc->content,$postQuantum));
                     if (!$this->consumeDistribution($sender, $body, $group)) $directContent = $body;
                     $found = true;
                 }

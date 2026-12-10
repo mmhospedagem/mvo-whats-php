@@ -1,5 +1,8 @@
 # MVO Whats PHP
 
+PQXDH e vídeo (2026-12-10): Signal v4 híbrido com ML-KEM-1024 opcional via FFI/OpenSSL 3.5+, condicionado a pq_keys_upload e pq_1on1_message_enabled do servidor. Ratchets clássicos/PQ separados, confiança compartilhada, upload durável e retries sem aceitar assinaturas adulteradas; sem provedor, emissão clássica v3. Consulte docs/PQXDH.md. voip_video_frame acrescenta rotation (0..3 quartos de volta anti-horários, null antes da primeira informação); voip()->requestVideoKeyFrame(callId, ssrc?) pede PLI/FIR, com janela de 500 ms por fluxo, sem abrir mídia. Testes locais não homologam contas ou videochamadas reais.
+
+
 Fechamento de stores (2026-12-08): close() é idempotente, preserva registros e recusa transações ativas; SQLite fechado falha com LogicException. Falha de inicialização antes de MessageService libera o backend. O serviço mantém fechamento diferido para operações em andamento. Testes de todos os backends verificam IDs literais, namespaces, reabertura e rollback; logout conserva o contrato PHP de identidade revogada, sem apagar outras sessões. Nenhuma varredura Redis ou TTL Signal foi introduzido. Veja docs/STORES.md.
 
 Compatibilidade whatsmeow (2026-12-07): AppState respeita 429/backoff persistido por coleção; downloads abortam em MediaIntegrityException, mantendo failover para HTTP transitório. Uploads têm diagnóstico HTTP/host e código numérico sem texto privado. accountLimits()->query() consulta cotas e timelock somente de leitura, com disponibilidade parcial e sendPermissionInferred=false. contact_number_changed/contact_username_changed são eventos do servidor deduplicados, sem mesclar CRM ou mover ratchets. Mensagens/recibos podem conter senderUsername; grupos, authorUsername e pedidos de entrada; chamadas, callerUsername e username/phoneNumber nos participantes. ACK phash divergente gera participantHashMismatch e message_delivery_warning, sem replay integral; a próxima mensagem redistribui chaves. Recibos de retry incluem códigos Signal tipados. Comunidades solicitam chat geral por padrão, com opt-out createGeneralChat=false. Testes locais, sem homologação em contas reais nesta revisão. Consulte docs/COMPATIBILIDADE-WHATSMEOW.md.
@@ -19,6 +22,8 @@ Fachadas e uploads pertencem à conexão de origem; após reconectar, obtenha os
 - [Orientações do repositório para agentes](https://github.com/mmhospedagem/mvo-whats-php/blob/main/AGENTS.md): organização do código, alterações e verificações locais.
 
 ## Conectar, receber e enviar
+
+- [Criptografia híbrida PQXDH](https://github.com/mmhospedagem/mvo-whats-php/blob/main/docs/PQXDH.md): requisitos do provedor, política do servidor, sessões e recuperação.
 
 - [Conexão e eventos de sessão](https://github.com/mmhospedagem/mvo-whats-php/blob/main/docs/CONEXAO.md): QR rotativo, código, restauração, ACK de nós status e accountInfo.
 - [Persistência e mensagens](https://github.com/mmhospedagem/mvo-whats-php/blob/main/docs/MENSAGENS.md): worker, ACK, recibos, replay, recuperação de atualizações cifradas próprias com autor antigo incorreto, placeholders message_unavailable/sender_drop e envio para usernames.

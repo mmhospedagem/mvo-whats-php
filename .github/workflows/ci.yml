@@ -53,6 +53,32 @@ jobs:
         if: matrix.php == '8.4'
         run: composer package
 
+  pq:
+    name: PQXDH and video metadata · Linux OpenSSL 3.5
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Configure Composer host
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+        with:
+          php-version: '8.4'
+          extensions: openssl, sodium, pdo_sqlite, gmp, curl, fileinfo, dom, mbstring, xml, xmlwriter
+          coverage: none
+          tools: composer:v2
+      - run: composer install --prefer-dist --no-interaction --no-progress
+      - name: Build isolated native crypto test image
+        run: docker build -f tools/docker/pq.Dockerfile -t mvo-pq-test .
+      - name: Run native interoperability and video tests without networking
+        run: >-
+          docker run --rm --network none --read-only --cap-drop ALL
+          --security-opt no-new-privileges --tmpfs /tmp:rw,nosuid,size=128m
+          -v "$PWD:/sdk:ro" mvo-pq-test vendor/bin/phpunit
+          --do-not-cache-result --cache-directory /tmp/phpunit --fail-on-skipped
+          tests/phpunit/MlKemTest.php tests/phpunit/SignalPqxdhTest.php
+          tests/phpunit/PostQuantumServiceTest.php tests/phpunit/MessageServicePqTest.php
+          tests/phpunit/VideoRotationKeyFrameTest.php tests/phpunit/StoreLifecycleContractTest.php
+
   docs:
     name: Documentation and examples
     runs-on: ubuntu-24.04

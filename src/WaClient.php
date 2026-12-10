@@ -1106,6 +1106,8 @@ final class WaClient
                 function(string $to)use($generation):string{$this->assertConnection($generation);$resolved=$this->resolveRecipient($to);$this->assertConnection($generation);return $resolved;},
                 $this->historySink,
                 $this->historyPersist,
+                function(string $name)use($generation):bool|int|float|string{$this->assertConnection($generation);return $this->abprops()->getConfigValue($name);},
+                fn():bool=>!($this->offline?->isResuming()??false),
             );
             $this->messages->setGroupStatusGuard(function()use($generation):void{$this->assertConnection($generation);($this->groupStatusGuard)?->__invoke();$this->assertConnection($generation);});
             $this->newsletterInbox=new NewsletterInbox($signalStore,$this->messages->history()->store,function(string $event,array $payload)use($generation):void { if($generation===$this->connectionGeneration)$this->emit($event,$payload); });

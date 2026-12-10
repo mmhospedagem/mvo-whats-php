@@ -1,0 +1,49 @@
+{
+  "date": "2026-12-10",
+  "baseline_sdk": "b85dab7f606254b85c5062324885af5908605cf6",
+  "upstream_commits": [
+    "e81eededaf21788d022dca9170971db34ce06a69",
+    "e312fb190a7db3c29939076498211d721bd61950",
+    "5c7402c119a50bf4d3e67f79073e67084e5cd1c3"
+  ],
+  "windows": {
+    "php": "8.4.25",
+    "tests": 3580,
+    "assertions": 80953,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "kem_provider": "OpenSSL 3.5.6"
+  },
+  "linux": {
+    "php": "8.4.28",
+    "openssl": "OpenSSL 3.5.9 29 Sep 2026",
+    "tests": 250,
+    "assertions": 2628,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "source_files_verified": 264,
+    "image_id": "sha256:2c8c910707b1bbb89b89b7a9e70d487dcf131943e99c5d0c1fe00a8d57423552",
+    "base_image": "php@sha256:150f2510d8d74a01a9dffa2fcaf1ec59050b9b8d6cf5c29ffa32b668f4fa0f01",
+    "network": "none"
+  },
+  "static_analysis": {
+    "phpstan": "passed",
+    "target_php": "8.2"
+  },
+  "documentation": {
+    "python_tests": 15,
+    "skipped": 1,
+    "skip_reason": "Windows symlink creation unavailable",
+    "whatsapp_pages": 52,
+    "facebook_pages": 19
+  },
+  "real_whatsapp_accounts_tested": false,
+  "production_deployed": false,
+  "limitations": [
+    "Server flags and a compatible native provider are required to select PQXDH.",
+    "No live WhatsApp message or video call validated in this implementation.",
+    "The isolated Linux test image is not a production compatibility-overlay deployment."
+  ]
+}

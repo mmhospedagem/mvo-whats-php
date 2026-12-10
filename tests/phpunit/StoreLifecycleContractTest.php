@@ -55,6 +55,16 @@ final class StoreLifecycleContractTest extends TestCase
         foreach($records as$ns=>$rows)self::assertSame($rows,$reopened->entries($ns),$ns.' was changed by close');
     }
     #[DataProvider('backends')]
+    public function testKyberPrekeysAndMigrationSurviveCloseWithoutCrossingSessionBoundaries(string $backend):void
+    {
+        $store=new \MVO\Signal\SignalStore(':memory:','shop',$this->open($backend));
+        $key=['id'=>0,'public'=>str_repeat('p',1568),'private'=>'opaque-test-pkcs8','signature'=>str_repeat('s',64),'lastResort'=>true];
+        $store->putKyberPreKey($key);$store->setPqMigrated(true);$store->close();
+        $restored=new \MVO\Signal\SignalStore(':memory:','shop',$this->open($backend));self::assertTrue($restored->pqMigrated());self::assertSame($key,$restored->latestKyberLastResortKey());$restored->consumeKyberPreKey(0);self::assertSame($key,$restored->getKyberPreKey(0));
+        $one=[...$key,'id'=>1,'lastResort'=>false];$restored->putKyberPreKey($one);$restored->consumeKyberPreKey(1);self::assertNull($restored->getKyberPreKey(1));$restored->close();
+        $other=new \MVO\Signal\SignalStore(':memory:','shop:other',$this->open($backend,'shop:other'));self::assertFalse($other->pqMigrated());self::assertNull($other->getKyberPreKey(0));$other->close();
+    }
+    #[DataProvider('backends')]
     public function testDeleteAndCloseMatchLiteralSessionAndNamespaceWithoutTouchingNeighbours(string $backend):void
     {
         $sessions=['shop','shop:2','shop*','shop?','shop[1]','shop\\2','loja-ação'];

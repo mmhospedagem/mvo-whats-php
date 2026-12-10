@@ -12,8 +12,9 @@ use MVO\Crypto\Crypto;
  * @phpstan-type MessageKey array{index:int,cipherKey:string,macKey:string,iv:string}
  * @phpstan-type ReceiveChain array{public:string,index:int,key:string,unused:list<MessageKey>}
  * @phpstan-type SendChain array{pair:KeyPair,index:int,key:string}
- * @phpstan-type Snapshot array{localIdentity:string,remoteIdentity:string,localRegistration:int,remoteRegistration:int,root:string,send:SendChain,receive:list<ReceiveChain>,pending:array{preKeyId:?int,signedPreKeyId:int,baseKey:string}|null,previousCounter:int,baseKey:string}
- * @phpstan-type Session array{localIdentity:string,remoteIdentity:string,localRegistration:int,remoteRegistration:int,root:string,send:SendChain,receive:list<ReceiveChain>,pending:array{preKeyId:?int,signedPreKeyId:int,baseKey:string}|null,previousCounter:int,baseKey:string,previous:list<Snapshot>}
+ * @phpstan-type Pending array{preKeyId:?int,signedPreKeyId:int,baseKey:string,kyberPreKeyId?:int,kyberCiphertext?:string}
+ * @phpstan-type Snapshot array{localIdentity:string,remoteIdentity:string,localRegistration:int,remoteRegistration:int,root:string,send:SendChain,receive:list<ReceiveChain>,pending:Pending|null,previousCounter:int,baseKey:string,version?:int}
+ * @phpstan-type Session array{localIdentity:string,remoteIdentity:string,localRegistration:int,remoteRegistration:int,root:string,send:SendChain,receive:list<ReceiveChain>,pending:Pending|null,previousCounter:int,baseKey:string,previous:list<Snapshot>,version?:int}
  */
 final class SignalState
 {

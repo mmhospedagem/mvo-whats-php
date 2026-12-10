@@ -283,6 +283,12 @@ final class VoipService
     /**
      * @return array<string,mixed> */
     public function getCall(string $id):array { return $this->requireCall($id); }
+    /** False without local media/streams or while paced; an unknown call ID still throws. */
+    public function requestVideoKeyFrame(string $id,?int $ssrc=null):bool
+    {
+        $call=$this->requireCall($id);$session=$call['group']?($this->groupMedia[$id]??null):($this->media[$id]??null);
+        return $session?->requestVideoKeyFrame($ssrc)??false;
+    }
     /**
      * @return list<array<string,mixed>> */
     public function getCalls():array { return array_values($this->calls); }

@@ -69,6 +69,8 @@ final class MediaSession
     public function setVideoEnabled(bool $enabled):void { $this->active();$this->videoEnabled=$enabled;$this->engine?->setVideoEnabled($enabled); }
     public function sendEncrypted(string $packet):void { $this->active();($this->relay??throw new \LogicException('Call media relay is not configured'))->send($packet); }
     public function hasTransport():bool { return $this->relay!==null; }
+    /** Uses an already configured engine; requesting a frame never opens media or loads codecs. */
+    public function requestVideoKeyFrame(?int $ssrc=null):bool{$this->active();return $this->relay!==null&&$this->engine!==null?$this->engine->requestVideoKeyFrame($ssrc):false;}
     public function setMediaFlowing(bool $flowing=true):void { $this->active();$this->mediaFlowing=$flowing;if($this->relay instanceof RelayFlowControl)$this->relay->setMediaFlowing($flowing); }
     /** @param array<string,mixed> $settings */
     public function setVoipSettings(array $settings):void { $this->active();$this->engine?->applyVoipSettings($settings);$this->voipSettings=$settings;$this->voipSettingsConfigured=true; }

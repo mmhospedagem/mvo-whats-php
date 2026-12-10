@@ -83,3 +83,7 @@ Os nomes de sessões viram identificadores SHA-256 independentes; namespace/chav
 Não foram executados testes de integração com um Redis ou MongoDB de produção nesta máquina; o driver MongoDB não está instalado. Os testes de protocolo não substituem a validação da autenticação, TLS, journal e disponibilidade do banco escolhido no ambiente de implantação.
 
 `StoreBrandMigrationTest` cobre SQLite real com rename, índices, registros binários e múltiplas sessões; mescla e rollback de conflitos; o guard de `connection.lock`; e fixtures Redis/Mongo com CAS concorrente, confirmação perdida, marcador sem destino e bases conflitantes. Os testes não abrem a sessão real. MySQL/PostgreSQL e Lua em um servidor Redis real ainda precisam de validação de integração no ambiente escolhido.
+
+## Estado pós-quântico
+
+`SignalStore` mantém os ratchets PQ em `signal.pq.sessions`, as chaves Kyber em `signal.kyber-prekeys` e os contadores/marca de migração em `signal.meta`. O escopo clássico `signal.sessions` e a confiança compartilhada `signal.identities` são preservados. As transações do backend incluem autenticação, persistência e consumo de chaves de uso único; chaves de último recurso continuam reutilizáveis. Consulte [PQXDH](PQXDH.md).

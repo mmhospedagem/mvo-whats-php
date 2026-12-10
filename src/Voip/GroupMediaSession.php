@@ -159,6 +159,7 @@ final class GroupMediaSession
     }
     /** @return list<string> */
     public function readyDevices():array { return array_keys($this->ready); }
+    public function requestVideoKeyFrame(?int $ssrc=null):bool{$this->active();return $this->isTransportReady()&&$this->engine!==null?$this->engine->requestVideoKeyFrame($ssrc):false;}
     public function keyTransaction():?int { return $this->keyTransaction; }
     public function poll(float $timeout=0.0):void
     {

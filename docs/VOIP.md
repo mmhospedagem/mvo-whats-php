@@ -137,3 +137,20 @@ Os flags de mídia são opt-in: `--microphone="NOME EXATO"`, `--camera="NOME EXA
 Os testes cobrem RFC 3711, vetores independentes de SRTP/SRTCP/HKDF/STUN, adulteração, replay, rollover, UDP local, ICE/DTLS/SCTP real local, o percurso PCM → Opus → SRTP → SCTP/DTLS local → PCM, rekey/roster, múltiplos relays, RTCP/H.264, oito capturas MLow do WhatsApp Web e áudio C real. Incluem ACK positivo/negativo, timeout/retry limitado, heartbeat, snapshots de mute/mão e processamento de mídia durante uma IQ pendente. Um teste local gera H.264 real pelo FFmpeg, fragmenta/protege/transmite por SRTP sobre SCTP, remonta e verifica o MP4 de 160×120 pelo ffprobe. Testes FFmpeg usam apenas tom/color e arquivos WAV/MP4; nenhum microfone, câmera, tela, áudio de alto-falante ou chamada da conta real foi ativado.
 
 Referência: `packages/voip` e `packages/voip-media` do projeto de referência. As dependências nativas e suas licenças estão em [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
+
+## Rotação recebida e recuperação de vídeo
+
+`voip_video_frame` inclui `rotation`: `0`, `1`, `2` ou `3` quartos de volta no sentido anti-horário para aplicar à imagem decodificada. O valor é `null` até o primeiro elemento de frame-info e permanece por SSRC quando o pacote seguinte não o informa. São reconhecidos os perfis RTP `0xDEBE` e `0xBEDE`. A rotação é associada ao quadro que a carregou, inclusive quando o pacote de outro quadro conclui a reconstituição do anterior. A biblioteca expõe os metadados; não gira os bytes H.264.
+
+Depois de obter o ID de uma chamada existente e de configurar sua mídia explicitamente, o consumidor pode pedir uma imagem completa:
+
+```php
+$sent = $client->voip()->requestVideoKeyFrame($callId); // todos os fluxos ainda conhecidos
+$sent = $client->voip()->requestVideoKeyFrame($callId, $ssrc); // somente um fluxo
+```
+
+O mesmo método existe em `CallMediaEngine`, `MediaSession` e `GroupMediaSession`, sem o parâmetro de chamada nessas classes. O pedido usa PLI/FIR e compartilha o histórico de feedback com os pedidos automáticos. A janela externa é de 500 ms por fluxo; falhas de envio não iniciam essa janela. `0` é um SSRC válido. Em grupos, informe o SSRC para não solicitar quadros a todos os participantes.
+
+`true` significa que pelo menos um pacote de feedback foi enviado; não comprova recepção/renderização. `false` indica ausência de mídia local/fluxos, SSRC desconhecido, janela ainda ativa ou envio recusado. Uma chamada desconhecida gera exceção. O pedido não cria mídia, abre sockets nem carrega codecs. Testes locais de RTP/SRTCP e dos buffers da API não homologam rotação ou recuperação em videochamadas reais.
+
+Adaptações: [rotação e312fb19](https://github.com/vinikjkkj/zapo/commit/e312fb190a7db3c29939076498211d721bd61950), [solicitação 5c7402c1](https://github.com/vinikjkkj/zapo/commit/5c7402c119a50bf4d3e67f79073e67084e5cd1c3).

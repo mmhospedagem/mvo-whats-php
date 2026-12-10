@@ -64,9 +64,9 @@ final class SignalStore
     }
 
     /** @return Session|null */
-    public function getSession(string $jid): ?array
+    public function getSession(string $jid,bool $postQuantum=false): ?array
     {
-        $value = $this->database()->get('signal.sessions',$jid);
+        $value = $this->database()->get($postQuantum?'signal.pq.sessions':'signal.sessions',$jid);
         if ($value === null) return null;
         $record = SignalState::unpack(json_decode($value,true,128,JSON_THROW_ON_ERROR));
         if (!is_array($record) || !isset($record['root'],$record['send'],$record['previous'])) {
@@ -77,10 +77,69 @@ final class SignalStore
     }
 
     /** @param Session $session */
-    public function putSession(string $jid,array $session): void
+    public function putSession(string $jid,array $session,bool $postQuantum=false): void
     {
-        $this->database()->set('signal.sessions',$jid,json_encode(SignalState::pack($session),JSON_THROW_ON_ERROR));
+        $this->database()->set($postQuantum?'signal.pq.sessions':'signal.sessions',$jid,json_encode(SignalState::pack($session),JSON_THROW_ON_ERROR));
     }
+
+    public function deleteSession(string $jid,bool $postQuantum=false):void{$this->database()->delete($postQuantum?'signal.pq.sessions':'signal.sessions',$jid);}
+
+    /** @phpstan-impure */
+    public function pqMigrated():bool{return $this->database()->get('signal.meta','pqMigrated')==='1';}
+    public function setPqMigrated(bool $value):void{$this->database()->set('signal.meta','pqMigrated',$value?'1':'0');}
+
+    /** Reserve independently from classic IDs, before expensive key generation. */
+    public function reserveKyberPreKeyIds(int $count):int
+    {
+        if($count<1||$count>0xffffff)throw new \InvalidArgumentException('Invalid Kyber reservation size');
+        return $this->transaction(function()use($count):int{
+            $next=(int)($this->database()->get('signal.meta','nextKyberPreKeyId')??'1');
+            if($next+$count>0xffffff)$next=0;
+            $this->database()->set('signal.meta','nextKyberPreKeyId',(string)(($next+$count)%0xffffff));return $next;
+        });
+    }
+
+    /** @return array{id:int,public:string,private:string,signature:string,lastResort:bool}|null */
+    public function getKyberPreKey(int $id):?array
+    {
+        self::validateKyberId($id);$raw=$this->database()->get('signal.kyber-prekeys',(string)$id);if($raw===null)return null;
+        $value=SignalState::unpack(json_decode($raw,true,32,JSON_THROW_ON_ERROR));
+        if(!is_array($value)||($value['id']??null)!==$id||!is_string($value['public']??null)||strlen($value['public'])!==1568||!is_string($value['private']??null)||$value['private']===''||strlen($value['private'])>8192||!is_string($value['signature']??null)||strlen($value['signature'])!==64||!is_bool($value['lastResort']??null))throw new \UnexpectedValueException('Invalid stored Kyber prekey');
+        /** @var array{id:int,public:string,private:string,signature:string,lastResort:bool} $value */
+        return $value;
+    }
+
+    /** @param array{id:int,public:string,private:string,signature:string,lastResort:bool} $key */
+    public function putKyberPreKey(array $key):void
+    {
+        self::validateKyberId($key['id']);Crypto::length($key['public'],1568);Crypto::length($key['signature'],64);
+        if($key['private']===''||strlen($key['private'])>8192)throw new \InvalidArgumentException('Invalid Kyber private key');
+        $this->transaction(function()use($key):void{
+            $existing=$this->getKyberPreKey($key['id']);if($existing!==null&&$existing!==$key)throw new \LogicException('Cannot overwrite an allocated Kyber prekey');
+            $this->database()->set('signal.kyber-prekeys',(string)$key['id'],json_encode(SignalState::pack($key),JSON_THROW_ON_ERROR));
+            if($key['lastResort']){
+                $raw=$this->database()->get('signal.meta','kyberLastResortIds');$ids=$raw===null?[]:json_decode($raw,true,32,JSON_THROW_ON_ERROR);if(!is_array($ids))throw new \UnexpectedValueException('Invalid Kyber last-resort index');
+                $ids=array_values(array_filter($ids,static fn(int $id):bool=>$id!==$key['id']));$ids[]=$key['id'];
+                while(count($ids)>8){$removed=array_shift($ids);$this->database()->delete('signal.kyber-prekeys',(string)$removed);}
+                $this->database()->set('signal.meta','kyberLastResortIds',json_encode($ids,JSON_THROW_ON_ERROR));
+            }
+        });
+    }
+
+    /** @return array{id:int,public:string,private:string,signature:string,lastResort:bool}|null */
+    public function latestKyberLastResortKey():?array
+    {
+        $raw=$this->database()->get('signal.meta','kyberLastResortIds');$ids=$raw===null?[]:json_decode($raw,true,32,JSON_THROW_ON_ERROR);if(!is_array($ids))throw new \UnexpectedValueException('Invalid Kyber last-resort index');
+        foreach(array_reverse($ids)as$id){$key=$this->getKyberPreKey($id);if($key!==null)return $key;}return null;
+    }
+
+    /** One-time keys are consumed atomically; a last-resort key remains reusable. */
+    public function consumeKyberPreKey(int $id):void
+    {
+        $this->transaction(function()use($id):void{$key=$this->getKyberPreKey($id);if($key!==null&&!$key['lastResort'])$this->database()->delete('signal.kyber-prekeys',(string)$id);});
+    }
+    public function removeKyberPreKey(int $id):void{self::validateKyberId($id);$this->database()->delete('signal.kyber-prekeys',(string)$id);}
+    private static function validateKyberId(int $id):void{if($id<0||$id>0xffffff)throw new \InvalidArgumentException('Invalid Kyber prekey ID');}
 
     public function getIdentity(string $jid): ?string { return $this->database()->get('signal.identities',$jid); }
 

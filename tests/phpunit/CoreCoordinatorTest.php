@@ -31,7 +31,7 @@ final class CoreCoordinatorTest extends TestCase
     private static function ok():BinaryNode {return new BinaryNode('iq',['type'=>'result']);}
     public function testAbPropsFullDeltaTypedDefaultsAndPersistence():void
     {
-        $catalogue=AbPropsService::catalogue();self::assertCount(2151,$catalogue);$queries=[];$responses=[new BinaryNode('iq',['type'=>'result'],[new BinaryNode('props',['hash'=>'H1','refresh_id'=>'8','refresh'=>'2'],[
+        $catalogue=AbPropsService::catalogue();self::assertCount(2155,$catalogue);$queries=[];$responses=[new BinaryNode('iq',['type'=>'result'],[new BinaryNode('props',['hash'=>'H1','refresh_id'=>'8','refresh'=>'2'],[
             new BinaryNode('prop',['config_code'=>(string)$catalogue['acp_removal']['code'],'config_value'=>'True']),
             new BinaryNode('prop',['config_code'=>(string)$catalogue['tctoken_duration']['code'],'config_value'=>'-12ms']),
             new BinaryNode('prop',['config_code'=>'99999999','config_value'=>'1'])])]),
