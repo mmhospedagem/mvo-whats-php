@@ -33,6 +33,10 @@ final class BusinessAgentInput
         }elseif($type==='array'){
             if(count($value)<($schema['minItems']??0))throw new \InvalidArgumentException($path.' has too few items');
             foreach($value as$key=>$child)self::validate($child,$schema['items']??[],$path.'['.$key.']');
+        }elseif($type==='string'){
+            $length=mb_strlen($value,'UTF-8');
+            if(isset($schema['minLength'])&&$length<$schema['minLength'])throw new \InvalidArgumentException($path.' is too short');
+            if(isset($schema['maxLength'])&&$length>$schema['maxLength'])throw new \InvalidArgumentException($path.' is too long');
         }elseif($type==='integer'){
             if(isset($schema['minimum'])&&$value<$schema['minimum'])throw new \InvalidArgumentException($path.' is below the minimum');
             if(isset($schema['maximum'])&&$value>$schema['maximum'])throw new \InvalidArgumentException($path.' exceeds the maximum');

@@ -1,5 +1,7 @@
 # MVO Whats PHP para LLMs e agentes
 
+Sugestão nativa por mensagem: `businessAgent()->run('suggested-reply', ...)` consulta `FetchSuggestedReply` com `stanza_id`, `consumer_lid` e `consumer_phone_number` confirmados. Retorna texto/erro nativos; nunca envia uma resposta. Conta sem sugestão pode retornar raiz nula. Contrato Android recuperado; disponibilidade remota condicionada à conta. Veja [Business](BUSINESS.md).
+
 PQXDH e vídeo (2026-12-10): Signal v4 híbrido com ML-KEM-1024 opcional via FFI/OpenSSL 3.5+, condicionado a pq_keys_upload e pq_1on1_message_enabled do servidor. Ratchets clássicos/PQ separados, confiança compartilhada, upload durável e retries sem aceitar assinaturas adulteradas; sem provedor, emissão clássica v3. Consulte docs/PQXDH.md. voip_video_frame acrescenta rotation (0..3 quartos de volta anti-horários, null antes da primeira informação); voip()->requestVideoKeyFrame(callId, ssrc?) pede PLI/FIR, com janela de 500 ms por fluxo, sem abrir mídia. Testes locais não homologam contas ou videochamadas reais.
 
 

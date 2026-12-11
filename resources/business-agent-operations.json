@@ -26,40 +26,80 @@
       "documentId": "34875429305435554",
       "nativeName": "UpdateWhatsAppAIRepliesStatus",
       "kind": "mutation",
-      "variables": ["consumer_lid", "phone_number", "thread_status", "suggested_replies_enabled"],
-      "response": [{
-        "kind": "linked",
-        "name": "xfb_whatsapp_smb_maiba_ai_replies_status_update",
-        "type": "XFBWhatsAppSMBBotSyncResponse",
-        "plural": false,
-        "selections": [
-          {"kind": "scalar", "name": "success"},
-          {"kind": "scalar", "name": "error_code"},
-          {"kind": "scalar", "name": "update_timestamp_ms"}
-        ]
-      }],
+      "variables": [
+        "consumer_lid",
+        "phone_number",
+        "thread_status",
+        "suggested_replies_enabled"
+      ],
+      "response": [
+        {
+          "kind": "linked",
+          "name": "xfb_whatsapp_smb_maiba_ai_replies_status_update",
+          "type": "XFBWhatsAppSMBBotSyncResponse",
+          "plural": false,
+          "selections": [
+            {
+              "kind": "scalar",
+              "name": "success"
+            },
+            {
+              "kind": "scalar",
+              "name": "error_code"
+            },
+            {
+              "kind": "scalar",
+              "name": "update_timestamp_ms"
+            }
+          ]
+        }
+      ],
       "inputContract": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["consumer_lid", "phone_number", "thread_status", "suggested_replies_enabled"],
+        "required": [
+          "consumer_lid",
+          "phone_number",
+          "thread_status",
+          "suggested_replies_enabled"
+        ],
         "properties": {
-          "consumer_lid": {"type": "string"},
-          "phone_number": {"type": "string"},
-          "thread_status": {"type": "string", "enum": ["muted", "suggested_replies", "unmuted"]},
-          "suggested_replies_enabled": {"type": "boolean"}
+          "consumer_lid": {
+            "type": "string"
+          },
+          "phone_number": {
+            "type": "string"
+          },
+          "thread_status": {
+            "type": "string",
+            "enum": [
+              "muted",
+              "suggested_replies",
+              "unmuted"
+            ]
+          },
+          "suggested_replies_enabled": {
+            "type": "boolean"
+          }
         }
       },
-      "inputContractReferences": [{
-        "artifact": "WhatsApp Business Android 2.26.42.70",
-        "sha256": "6f6d817386c089c4b9fa3c538707ceb29ae12c413ed731257366e3edb6234b64",
-        "documentManifest": "assets/whatsapp-android-facebook-schema_client_persist_ids.json",
-        "caller": "MaibaSmbChatSettingManagerImpl.updateModeForChat",
-        "scope": "supported_native_subset"
-      }],
+      "inputContractReferences": [
+        {
+          "artifact": "WhatsApp Business Android 2.26.42.70",
+          "sha256": "6f6d817386c089c4b9fa3c538707ceb29ae12c413ed731257366e3edb6234b64",
+          "documentManifest": "assets/whatsapp-android-facebook-schema_client_persist_ids.json",
+          "caller": "MaibaSmbChatSettingManagerImpl.updateModeForChat",
+          "scope": "supported_native_subset"
+        }
+      ],
       "method": "POST",
       "path": "/business/ai/conversations/mode",
       "summary": "Configurar sugestões de IA em uma conversa",
-      "validation": {"liveValidated": false, "date": null, "scope": "not_executed"}
+      "validation": {
+        "liveValidated": false,
+        "date": null,
+        "scope": "not_executed"
+      }
     },
     "conversation-replies": {
       "documentId": "27338647792432014",
@@ -2271,6 +2311,86 @@
         "callerSha256": "b38fad17bc199a315e80e5ed20d0762a9c1d47f2165c82cb4d648c56c9bb615c"
       },
       "effect": "read",
+      "validation": {
+        "liveValidated": false,
+        "date": null,
+        "scope": "not_executed"
+      }
+    },
+    "suggested-reply": {
+      "documentId": "26931444133152328",
+      "nativeName": "FetchSuggestedReply",
+      "kind": "query",
+      "effect": "read",
+      "variables": [
+        "stanza_id",
+        "consumer_lid",
+        "consumer_phone_number"
+      ],
+      "response": [
+        {
+          "kind": "linked",
+          "name": "meta_ai_biz_agent_wa_suggested_reply",
+          "plural": false,
+          "selections": [
+            {
+              "kind": "scalar",
+              "name": "text"
+            },
+            {
+              "kind": "scalar",
+              "name": "bot_response_id"
+            },
+            {
+              "kind": "scalar",
+              "name": "error_code"
+            },
+            {
+              "kind": "scalar",
+              "name": "type"
+            }
+          ]
+        }
+      ],
+      "inputContract": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "stanza_id",
+          "consumer_lid",
+          "consumer_phone_number"
+        ],
+        "properties": {
+          "stanza_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "consumer_lid": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "consumer_phone_number": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        }
+      },
+      "inputContractReferences": [
+        {
+          "artifact": "WhatsApp Business Android 2.26.42.70",
+          "sha256": "6f6d817386c089c4b9fa3c538707ceb29ae12c413ed731257366e3edb6234b64",
+          "documentManifest": "assets/whatsapp-android-facebook-schema_client_persist_ids.json",
+          "caller": "X.MM8.A01; X.KrG.B07; X.KrF.BLc/Ab1/AnG/BO7",
+          "scope": "supported_native_subset",
+          "note": "Local input length limits; native caller supplies the incoming stanza ID and confirmed consumer identities."
+        }
+      ],
+      "method": "POST",
+      "path": "/business/ai/conversations/suggested-reply",
+      "summary": "Consultar sugestão nativa para uma mensagem recebida",
       "validation": {
         "liveValidated": false,
         "date": null,

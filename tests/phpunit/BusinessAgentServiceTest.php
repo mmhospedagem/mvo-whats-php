@@ -7,6 +7,37 @@ use PHPUnit\Framework\TestCase;
 
 final class BusinessAgentServiceTest extends TestCase
 {
+    public function testSuggestedReplyUsesIncomingStanzaAndProjectsNativeTextWithoutSending():void
+    {
+        $input=['stanza_id'=>'MESSAGE-1','consumer_lid'=>'77770000000','consumer_phone_number'=>'5511000000000'];
+        $calls=0;
+        $service=new BusinessAgentService(static function(string $document,array $variables)use($input,&$calls):array{
+            ++$calls;self::assertSame('26931444133152328',$document);self::assertSame($input,$variables);
+            return ['meta_ai_biz_agent_wa_suggested_reply'=>['text'=>'Como posso ajudar?',
+                'bot_response_id'=>'reply-1','error_code'=>null,'type'=>'TEXT','private'=>'PRIVATE']];
+        });
+        $result=$service->run('suggested-reply',$input);
+        self::assertSame(1,$calls);self::assertSame('observed',$result['outcome']);
+        self::assertSame('Como posso ajudar?',$result['data']['meta_ai_biz_agent_wa_suggested_reply']['text']);
+        self::assertStringNotContainsString('PRIVATE',json_encode($result));
+    }
+
+    public function testSuggestedReplyKeepsUnavailableResultsAndRejectsInvalidInputsBeforeAuthentication():void
+    {
+        $input=['stanza_id'=>'MESSAGE-1','consumer_lid'=>'77770000000','consumer_phone_number'=>'5511000000000'];
+        foreach([null,['text'=>null,'error_code'=>'NOT_AVAILABLE']]as$reply){
+            $service=new BusinessAgentService(static fn():array=>['meta_ai_biz_agent_wa_suggested_reply'=>$reply]);
+            self::assertSame($reply,$service->run('suggested-reply',$input)['data']['meta_ai_biz_agent_wa_suggested_reply']);
+        }
+        $calls=0;$service=new BusinessAgentService(static function()use(&$calls):array{++$calls;return [];});
+        foreach([[],array_replace($input,['stanza_id'=>'']),array_replace($input,['stanza_id'=>str_repeat('x',129)]),
+            array_replace($input,['consumer_lid'=>123]),$input+['prompt'=>'Invented input']]as$invalid){
+            try{$service->run('suggested-reply',$invalid);self::fail('Invalid suggestion input accepted');}
+            catch(\InvalidArgumentException){self::addToAssertionCount(1);}
+        }
+        self::assertSame(0,$calls);
+    }
+
     public function testKnowledgeUsesNativeHttpDocumentAndProjectsOnlySelectedFields():void
     {
         $calls=0;

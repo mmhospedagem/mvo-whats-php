@@ -1,5 +1,7 @@
 # MVO Whats PHP
 
+Sugestões nativas por mensagem: a operação `suggested-reply` consulta `FetchSuggestedReply` com o stanza ID recebido e PN/LID confirmados, retornando texto/erro sem enviar mensagens. Resultados podem ser nulos conforme a liberação da conta. Contrato Android recuperado; veja docs/BUSINESS.md.
+
 PQXDH e vídeo (2026-12-10): Signal v4 híbrido com ML-KEM-1024 opcional via FFI/OpenSSL 3.5+, condicionado a pq_keys_upload e pq_1on1_message_enabled do servidor. Ratchets clássicos/PQ separados, confiança compartilhada, upload durável e retries sem aceitar assinaturas adulteradas; sem provedor, emissão clássica v3. Consulte docs/PQXDH.md. voip_video_frame acrescenta rotation (0..3 quartos de volta anti-horários, null antes da primeira informação); voip()->requestVideoKeyFrame(callId, ssrc?) pede PLI/FIR, com janela de 500 ms por fluxo, sem abrir mídia. Testes locais não homologam contas ou videochamadas reais.
 
 
