@@ -67,31 +67,59 @@ final class AddonCrypto
         throw $last;
     }
 
+    /** Target fromMe is relative to the add-on sender, not the receiving account.
+     * @param array<string,mixed> $targetKey
+     * @param list<string> $ownJids Bare account identities obtained from this session's credentials.
+     */
+    public static function isParentOurs(array $targetKey,bool $addonFromMe,bool $isGroupOrBroadcast,array $ownJids):bool
+    {
+        if(($targetKey['fromMe']??false)===true)return $addonFromMe;
+        if(!$isGroupOrBroadcast)return !$addonFromMe;
+        $participant=$targetKey['participant']??null;
+        if(!is_string($participant))return false;
+        $authors=self::normalizeSenders([$participant]);
+        return isset($authors[0])&&in_array($authors[0],self::normalizeSenders($ownJids),true);
+    }
+
     /**
      * @param list<string> $parents
      * @param list<string> $senders
+     * @param list<string> $ownParentCandidates
+     * @param list<string> $ownModificationCandidates
      * @return list<array{string,string}>
      */
-    public static function senderPairs(array $parents, array $senders): array
+    public static function senderPairs(array $parents, array $senders, array $ownParentCandidates = [], array $ownModificationCandidates = []): array
     {
-        $normalize = static function(array $candidates):array {
-            $out = [];
-            foreach ($candidates as $candidate) {
-                if (!is_string($candidate) || trim($candidate) === '' || !str_contains($candidate,'@')) continue;
-                $candidate = ContentBuilder::bare($candidate);
-                if (preg_match('/@(g\.us|broadcast|newsletter)$/',$candidate) === 1) continue;
-                if (!in_array($candidate,$out,true)) $out[] = $candidate;
+        $pairs = [];
+        $addRungs = static function(array $parents,array $senders)use(&$pairs):void {
+            $parents=self::normalizeSenders($parents);$senders=self::normalizeSenders($senders);
+            foreach (['@lid','@s.whatsapp.net',''] as $suffix) {
+                $parent = null; $sender = null;
+                foreach ($parents as $candidate) if ($suffix === '' || str_ends_with($candidate,$suffix)) { $parent = $candidate; break; }
+                foreach ($senders as $candidate) if ($suffix === '' || str_ends_with($candidate,$suffix)) { $sender = $candidate; break; }
+                if ($parent !== null && $sender !== null && !in_array([$parent,$sender],$pairs,true)) $pairs[] = [$parent,$sender];
             }
-            return $out;
         };
-        $parents = $normalize($parents); $senders = $normalize($senders); $pairs = [];
-        foreach (['@lid','@s.whatsapp.net',''] as $suffix) {
-            $parent = null; $sender = null;
-            foreach ($parents as $candidate) if ($suffix === '' || str_ends_with($candidate,$suffix)) { $parent = $candidate; break; }
-            foreach ($senders as $candidate) if ($suffix === '' || str_ends_with($candidate,$suffix)) { $sender = $candidate; break; }
-            if ($parent !== null && $sender !== null && !in_array([$parent,$sender],$pairs,true)) $pairs[] = [$parent,$sender];
-        }
+        $addRungs($parents,$senders);
+        if($ownParentCandidates!==[]||$ownModificationCandidates!==[])$addRungs(
+            [...$ownParentCandidates,...$parents],[...$ownModificationCandidates,...$senders]);
         return $pairs;
+    }
+
+    /**
+     * @param list<string> $candidates
+     * @return list<string>
+     */
+    private static function normalizeSenders(array $candidates):array
+    {
+        $out=[];
+        foreach($candidates as$candidate){
+            if(!is_string($candidate)||trim($candidate)===''||!str_contains($candidate,'@'))continue;
+            $candidate=ContentBuilder::bare($candidate);
+            if(preg_match('/@(g\.us|broadcast|newsletter)$/',$candidate)===1)continue;
+            if(!in_array($candidate,$out,true))$out[]=$candidate;
+        }
+        return $out;
     }
 
     /**

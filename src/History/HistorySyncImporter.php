@@ -227,8 +227,7 @@ final class HistorySyncImporter
         $secret=$info['messageSecret'] ?? (is_array($proto) ? (ContentDecoder::unwrap($proto)['context']['messageSecret'] ?? null) : null);
         if (!is_string($secret) || strlen($secret)!==32) return;
         $chat=Jid::parse($chat)->canonical()->bare();
-        $group=str_ends_with($chat,'@g.us') || str_ends_with($chat,'@broadcast');
-        $author=$key['participant'] ?? $info['participant'] ?? (($key['fromMe'] ?? false)===true ? $own : ($group ? null : $chat));
+        $author=HistoryStore::resolveWebMessageAuthor($info,$chat,is_string($own)?$own:null);
         if (!is_string($author)) return;
         $author=Jid::parse($author)->canonical()->bare();
         $this->store->set('message-secrets',hash('sha256',$chat."\0".$id),BinaryData::encode(['author'=>$author,'secret'=>$secret]));

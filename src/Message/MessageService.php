@@ -1950,22 +1950,22 @@ final class MessageService
                 try {
                     $parents=$this->identityCandidates($parent['author'],$credentials);
                     $senders=$this->identityCandidates($sender->bare(),$credentials);$additionalPairs=[];
-                    $parentIsOurs=($addon['key']['fromMe']??false)===true;
-                    if(in_array(Jid::parse($chat)->server,['s.whatsapp.net','lid'],true)&&($parentIsOurs||$fromMe)){
-                        // Legacy records may name the peer as author of our own message.
-                        // Keep every existing pair first; only confirmed own-device traffic
-                        // or an own-parent key can add this account's credential identities.
-                        $own=[];
-                        foreach(['meLid','meJid']as$field){
-                            if(!is_string($credentials[$field]??null))continue;
-                            try{$candidate=Jid::parse($credentials[$field])->canonical();}catch(\InvalidArgumentException){continue;}
-                            if(in_array($candidate->server,['s.whatsapp.net','lid'],true))$own[]=$candidate->bare();
-                        }
+                    $own=[];
+                    foreach(['meLid','meJid']as$field){
+                        if(!is_string($credentials[$field]??null))continue;
+                        try{$candidate=Jid::parse($credentials[$field])->canonical();}catch(\InvalidArgumentException){continue;}
+                        if(in_array($candidate->server,['s.whatsapp.net','lid'],true))$own[]=$candidate->bare();
+                    }
+                    $multi=in_array($address->server,['g.us','broadcast'],true);
+                    $parentIsOurs=AddonCrypto::isParentOurs($addon['key'],$fromMe,$multi,$own);
+                    if($parentIsOurs||$fromMe){
+                        // Append credential-led pairs after every original pair, including
+                        // group/status updates. All candidates still require AES-GCM authentication.
+                        $additionalPairs=AddonCrypto::senderPairs($parents,$senders,$parentIsOurs?$own:[],$fromMe?$own:[]);
                         $extraParents=$parentIsOurs?[...$own,...$parents]:$parents;
                         $extraSenders=$fromMe?[...$own,...$senders]:$senders;
-                        $additionalPairs=AddonCrypto::senderPairs($extraParents,$extraSenders);
-                        // A parent can use our PN while the peer uses its LID (or vice versa).
-                        foreach($extraParents as$author)foreach($extraSenders as$modificationSender){
+                        // Preserve the existing mixed PN/LID fallback for direct conversations.
+                        if(!$multi)foreach($extraParents as$author)foreach($extraSenders as$modificationSender){
                             if(($parentIsOurs&&in_array($author,$own,true))||($fromMe&&in_array($modificationSender,$own,true)))$additionalPairs[]=[$author,$modificationSender];
                         }
                     }

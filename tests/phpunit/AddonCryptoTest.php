@@ -7,6 +7,37 @@ use MVO\Message\{AddonCrypto,ContentBuilder,ContentDecoder};
 
 final class AddonCryptoTest extends TestCase
 {
+    public function testParentOwnershipUsesBothRelativeFromMeFlagsAndGroupParticipants():void
+    {
+        $own=['111@lid','5511000000000@s.whatsapp.net'];
+        foreach([false,true]as$targetFromMe)foreach([false,true]as$addonFromMe){
+            self::assertSame($targetFromMe===$addonFromMe,AddonCrypto::isParentOurs(
+                ['fromMe'=>$targetFromMe],$addonFromMe,false,$own));
+        }
+        self::assertTrue(AddonCrypto::isParentOurs([],false,false,$own));
+        foreach([
+            [true,true,null,true],[true,false,'111@lid',false],
+            [false,false,'111:7@lid',true],[false,true,'5511000000000:2@s.whatsapp.net',true],
+            [false,false,'222@lid',false],[false,true,'222@lid',false],
+            [false,false,'',false],[false,false,null,false],[false,false,'bad jid',false],
+        ]as[$target,$addon,$participant,$expected]){
+            self::assertSame($expected,AddonCrypto::isParentOurs(
+                ['fromMe'=>$target,'participant'=>$participant],$addon,true,$own));
+        }
+    }
+
+    public function testOwnSenderPairsAreAppendedWithoutChangingOrDuplicatingExistingPairs():void
+    {
+        $peer=['222@lid','5522000000000@s.whatsapp.net'];$own=['111@lid','5511000000000@s.whatsapp.net'];
+        $base=AddonCrypto::senderPairs($peer,$own);
+        self::assertSame([[$peer[0],$own[0]],[$peer[1],$own[1]]],$base);
+        self::assertSame([...$base,[$own[0],$own[0]],[$own[1],$own[1]]],AddonCrypto::senderPairs($peer,$own,$own,$own));
+        self::assertSame(AddonCrypto::senderPairs($own,$own),AddonCrypto::senderPairs($own,$own,$own,$own));
+        self::assertSame([[$peer[0],$peer[0]],[$own[0],$peer[0]]],AddonCrypto::senderPairs([$peer[0]],$peer,[$own[0]]));
+        self::assertSame($base,AddonCrypto::senderPairs($peer,$own,[],[]));
+        self::assertSame($base,AddonCrypto::senderPairs($peer,$own,['100@g.us','status@broadcast'],[]));
+    }
+
     public function testCiphertextMatchesIndependentPythonCryptographyVector(): void
     {
         $v = json_decode(file_get_contents(dirname(__DIR__).'/fixtures/addon-crypto.json'),true,512,JSON_THROW_ON_ERROR);

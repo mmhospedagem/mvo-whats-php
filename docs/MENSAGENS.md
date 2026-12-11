@@ -82,11 +82,15 @@ Comandos ainda não iniciados expiram no prazo solicitado. Um comando encontrado
 
 ### Atualizações cifradas de mensagens próprias
 
-Em conversas individuais, uma edição ou voto referente a uma mensagem própria pode depender do PN ou LID da conta, mesmo quando um registro antigo/importado guardou o contato como autor. O SDK tenta primeiro os pares de remetentes que já usava e acrescenta alternativas das credenciais próprias quando a chave da mensagem original tem `fromMe: true` ou a atualização veio de um aparelho próprio autenticado. A identidade própria só é acrescentada ao papel correspondente: autor da mensagem original ou remetente da atualização.
+Uma edição ou voto referente a uma mensagem própria pode depender do PN ou LID da conta, mesmo quando um registro antigo/importado guardou o contato como autor. O SDK tenta primeiro os pares de remetentes existentes e só depois acrescenta alternativas das credenciais próprias, sem repetições. A chave da mensagem original usa `fromMe` relativo ao remetente da atualização: em conversa individual, o original é nosso quando os dois indicadores `fromMe` coincidem. Em grupos e status/broadcasts, um alvo com `fromMe: true` pertence ao remetente da atualização; nos demais casos, `participant` identifica o autor. O sufixo de dispositivo é removido apenas para comparar a autoria, preservando a chave recebida.
+
+Essa adaptação do [commit Zapo dbd6833](https://github.com/vinikjkkj/zapo/commit/dbd6833e3b77e97492d55c2fa89de740df5d088a) cobre votos de terceiros em enquetes próprias, edições sincronizadas de outros aparelhos da conta e atualizações em grupos/status. Uma edição que o contato faz na própria mensagem não acrescenta nossos JIDs como autores. Mensagens recebidas e seus segredos mantêm o mesmo autor autenticado, normalizado sem dispositivo; o JID da conversa continua separado do autor.
 
 Cada alternativa precisa autenticar o mesmo conteúdo por AES-GCM. A recuperação não reescreve autores, segredos ou destinos persistidos. Grupos e broadcasts mantêm a política anterior; falhas continuam informando `addon_authentication_failed` ou `parent_message_secret_unavailable`. Os testes usam pares Signal locais, sem homologação em conta real para esta alteração.
 
 Na API criptográfica de baixo nível, `AddonCrypto::decryptWithSenderFallback()` aceita o oitavo argumento opcional `additionalSenderPairs`, uma lista de pares `[autorJid, remetenteJid]`. Eles são normalizados, deduplicados e tentados depois dos pares existentes; os sete argumentos anteriores permanecem compatíveis.
+
+`AddonCrypto::senderPairs($parents, $senders, $ownParentCandidates = [], $ownModificationCandidates = [])` mantém as combinações originais primeiro e acrescenta somente as alternativas próprias dos papéis informados. `isParentOurs($targetKey, $addonFromMe, $isGroupOrBroadcast, $ownJids)` resolve essa autoria relativa; os JIDs próprios devem vir das credenciais da sessão.
 
 O worker mostra o tipo e o resumo do conteúdo recebido depois da validação criptográfica, com remetente e horário. O evento `message` preserva `data`, `proto`, contexto e o descritor de mídia; `message_protocol` informa ações de protocolo. Falhas de descriptografia geram `message_error` e pedido limitado de retry. Veja [TIPOS-MENSAGENS.md](TIPOS-MENSAGENS.md) e [MIDIA.md](MIDIA.md) para os formatos e exemplos.
 

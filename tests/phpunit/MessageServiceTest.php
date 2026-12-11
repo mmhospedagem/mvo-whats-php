@@ -580,7 +580,7 @@ final class MessageServiceTest extends TestCase
     }
 
     /** A real Signal envelope from another own device, not a mocked receipt() call. */
-    private function encryptedEcho(string $from,?string $participant,string $destination,bool $stanzaRecipient,bool $wrapped=true):BinaryNode
+    private function encryptedEcho(string $from,?string $participant,string $destination,bool $stanzaRecipient,bool $wrapped=true,array $proto=[]):BinaryNode
     {
         $author=Jid::parse($participant ?? $from)->canonical();$ratchet=$author;$target=$this->credentials['meJid'];
         if(is_string($this->credentials['meLid'] ?? null)) {
@@ -589,7 +589,7 @@ final class MessageServiceTest extends TestCase
         }
         $phone=$this->peers([(string)$ratchet])[(string)$ratchet];$key=$this->store->generatePreKeys(1)[0];
         $phone['signal']->ensureSession($target,self::bundle($this->credentials,$key));
-        $body=MessageCodec::text('Own receipt fixture');if($wrapped)$body=MessageCodec::deviceSent($body,$destination);
+        $body=$proto===[]?MessageCodec::text('Own receipt fixture'):MessageCodec::encode($proto);if($wrapped)$body=MessageCodec::deviceSent($body,$destination);
         $encrypted=$phone['signal']->encrypt($target,MessageCodec::pad($body));
         $attrs=['id'=>'own-receipt','from'=>$from];if($participant!==null)$attrs['participant']=$participant;if($stanzaRecipient)$attrs['recipient']=$destination;
         return new BinaryNode('message',$attrs,[new BinaryNode('enc',['type'=>$encrypted['type'],'v'=>'2'],$encrypted['ciphertext'])]);
@@ -873,6 +873,80 @@ final class MessageServiceTest extends TestCase
         yield 'own sender alone cannot replace parent author'=>[true,'lid','poll-vote',true,false,true,false,false];
     }
 
+    /** @return iterable<string,array{string,bool}> */
+    public static function ownMailboxAuthorCases():iterable
+    {
+        yield 'PN own direct message'=>['5522000000000@s.whatsapp.net',false];
+        yield 'LID own direct message'=>['77770000000@lid',true];
+        yield 'own status with participant'=>['status@broadcast',true];
+    }
+
+    #[DataProvider('ownMailboxAuthorCases')]
+    public function testOwnMailboxMessageAndSecretHaveTheSameBareAuthor(string $chat,bool $lid):void
+    {
+        if($lid)$this->credentials['meLid']='88880000000:5@lid';
+        $author=$lid?'88880000000@lid':'5511000000000@s.whatsapp.net';$multi=str_ends_with($chat,'@broadcast');
+        $node=$this->encryptedEcho($multi?$chat:str_replace('@',':2@',$author),$multi?str_replace('@',':2@',$author):null,
+            $chat,!$multi,proto:['conversation'=>'Own mailbox fixture','messageContextInfo'=>['messageSecret'=>str_repeat('s',32)]]);
+        $service=$this->service(static fn():never=>throw new \LogicException('No mailbox query'));$service->handleNode($node);
+        $message=$service->history()->store->getStoredMessage($chat,'own-receipt');
+        $secret=BinaryData::decode($this->store->get('message-secrets',hash('sha256',$chat."\0own-receipt")));
+        self::assertSame($author,$message['from']);self::assertSame($author,$secret['author']);
+        self::assertSame($chat,$message['chat']);self::assertTrue($message['fromMe']);
+        if(!$multi)self::assertArrayNotHasKey('participant',$message);
+    }
+
+    /** @return iterable<string,array{string,array{string,bool,bool,?string,bool,bool,bool}}> */
+    public static function groupAddonRecoveryCases():iterable
+    {
+        $cases=[
+            'own edit without target participant'=>['edit',true,true,null,true,false,true],
+            'peer vote on our poll'=>['poll-vote',false,false,'88880000000:7@lid',true,false,true],
+            'own vote with own target participant'=>['poll-vote',true,false,'5511000000000@s.whatsapp.net',true,false,true],
+            'peer own edit cannot use our author'=>['edit',false,true,'88880000000@lid',true,false,false],
+            'peer target without participant'=>['edit',false,false,null,true,false,false],
+            'peer target with another participant'=>['edit',false,false,'77770000000@lid',true,false,false],
+            'existing peer author still works'=>['edit',false,true,'77770000000@lid',false,false,true],
+            'tampered own edit stays encrypted'=>['edit',true,true,null,true,true,false],
+        ];
+        foreach(['100-200@g.us','status@broadcast']as$chat)foreach($cases as$name=>$case)yield $chat.' '.$name=>[$chat,$case];
+    }
+
+    /** Real Signal distribution, sender-key envelope and AES-GCM payload.
+     * @param array{string,bool,bool,?string,bool,bool,bool} $case
+     */
+    #[DataProvider('groupAddonRecoveryCases')]
+    public function testGroupAndStatusAddonRecoveryUsesRelativeOwnership(string $chat,array $case):void
+    {
+        [$kind,$fromMe,$targetFromMe,$participant,$ownParent,$tamper,$success]=$case;
+        $own='5511000000000@s.whatsapp.net';$peerPn='5522000000000@s.whatsapp.net';$peerLid='77770000000@lid';
+        $this->credentials['meLid']='88880000000:5@lid';
+        $this->store->set('message-pn-to-lid',$peerPn,$peerLid);$this->store->set('message-lid-to-pn',$peerLid,$peerPn);
+        $secret=str_repeat('s',32);$stored=['author'=>$peerLid,'secret'=>$secret];$secretKey=hash('sha256',$chat."\0PARENT");
+        $this->store->set('message-secrets',$secretKey,BinaryData::encode($stored));
+        $target=['remoteJid'=>$chat,'fromMe'=>$targetFromMe,'id'=>'PARENT'];if($participant!==null)$target['participant']=$participant;
+        $plain=$kind==='edit'?MessageCodec::encode(['conversation'=>'Updated group fixture']):\MVO\Protocol\SchemaCodec::encode('Message.PollVoteMessage',['selectedOptions'=>[hash('sha256','A',true)]]);
+        $cipher=AddonCrypto::encrypt($secret,'PARENT',$ownParent?$own:$peerPn,$fromMe?$own:$peerPn,
+            $kind==='edit'?'Message Edit':'Poll Vote',$plain,str_repeat('i',12));
+        if($tamper)$cipher['encPayload'][0]=chr(ord($cipher['encPayload'][0])^1);
+        $proto=$kind==='edit'?['secretEncryptedMessage'=>['targetMessageKey'=>$target,'secretEncType'=>'MESSAGE_EDIT']+$cipher]
+            :['pollUpdateMessage'=>['pollCreationMessageKey'=>$target,'vote'=>$cipher]];
+        $sender=$fromMe?'88880000000:2@lid':'77770000000:2@lid';$remote=$this->peers([$sender])[$sender];
+        $key=$this->store->generatePreKeys(1)[0];$recipient='88880000000:5@lid';
+        $remote['signal']->ensureSession($recipient,self::bundle($this->credentials,$key));
+        $senderKeys=new SenderKeyProtocol($remote['store']);$distribution=$senderKeys->createDistribution($chat,$sender);
+        $direct=$remote['signal']->encrypt($recipient,MessageCodec::pad(MessageCodec::bytes(2,MessageCodec::bytes(1,$chat).MessageCodec::bytes(2,$distribution))));
+        $encrypted=$senderKeys->encrypt($chat,$sender,MessageCodec::pad(MessageCodec::encode($proto)));
+        $this->service(static fn():never=>throw new \LogicException('No addon query'))->handleNode(new BinaryNode('message',
+            ['id'=>'GROUP-ADDON','from'=>$chat,'participant'=>$sender],[new BinaryNode('enc',['type'=>$direct['type']],$direct['ciphertext']),new BinaryNode('enc',['type'=>'skmsg'],$encrypted)]));
+        $events=array_values(array_filter($this->events,static fn(array $row):bool=>$row[0]==='message'&&($row[1]['id']??null)==='GROUP-ADDON'));
+        self::assertCount(1,$events);$event=$events[0][1];
+        self::assertSame($chat,$event['chat']);self::assertSame($fromMe,$event['fromMe']);self::assertSame($sender,$event['authenticatedSender']);
+        self::assertSame(!$success,$event['encrypted']);self::assertSame($stored,BinaryData::decode($this->store->get('message-secrets',$secretKey)));
+        if($success){self::assertSame($kind,$event['type']);self::assertSame($target,$event['target']);self::assertArrayNotHasKey('decryptError',$event);}
+        else self::assertSame('addon_authentication_failed',$event['decryptError']);
+    }
+
     #[DataProvider('ownAddonRecoveryCases')]
     public function testIncomingOwnAddonRecoveryPreservesAuthenticationAndStoredMetadata(bool $lid,string $identity,string $kind,bool $ownSender,bool $ownParent,bool $wrongAuthor,bool $tamper,bool $success):void
     {
@@ -883,7 +957,8 @@ final class MessageServiceTest extends TestCase
         $secret=str_repeat('s',32);$author=($ownParent||$wrongAuthor)?$own:$chat;
         $stored=['author'=>$wrongAuthor?$chat:($ownParent?$own:$chat),'secret'=>$secret];
         $secretKey=hash('sha256',$chat."\0PARENT");$this->store->set('message-secrets',$secretKey,BinaryData::encode($stored));
-        $target=['id'=>'PARENT','remoteJid'=>$chat,'fromMe'=>$ownParent];
+        // The target flag belongs to the add-on sender, not this receiving account.
+        $target=['id'=>'PARENT','remoteJid'=>$chat,'fromMe'=>$ownParent===$ownSender];
         $plain=$kind==='edit'?MessageCodec::encode(['protocolMessage'=>['key'=>$target,'type'=>'MESSAGE_EDIT','editedMessage'=>['conversation'=>'Updated fixture'],'timestampMs'=>1000]])
             :\MVO\Protocol\SchemaCodec::encode('Message.PollVoteMessage',['selectedOptions'=>[hash('sha256','A',true)]]);
         $cipher=AddonCrypto::encrypt($secret,'PARENT',$author,$ownSender?$own:$chat,$kind==='edit'?'Message Edit':'Poll Vote',$plain,str_repeat('i',12));
@@ -905,7 +980,7 @@ final class MessageServiceTest extends TestCase
         self::assertSame($stored,BinaryData::decode($this->store->get('message-secrets',$secretKey)),'Recovery must not rewrite legacy authors or secrets');
         if($success){
             self::assertSame($kind,$event['type']);self::assertArrayNotHasKey('decryptError',$event);
-            self::assertSame('PARENT',$event['target']['id']);self::assertSame($ownParent,$event['target']['fromMe']);
+            self::assertSame('PARENT',$event['target']['id']);self::assertSame($ownParent===$ownSender,$event['target']['fromMe']);
             if($kind==='edit')self::assertSame('Updated fixture',$event['data']['protocolMessage']['editedMessage']['conversation']);
             else self::assertSame([hash('sha256','A',true)],$event['data']['selectedOptions']);
         }else self::assertSame('addon_authentication_failed',$event['decryptError']);

@@ -68,7 +68,7 @@ final class HistoryStore
         $decoded=is_array($proto) ? MessageCodec::decode(\MVO\Protocol\SchemaCodec::encode('Message',$proto)) : [];
         $fromMe=($key['fromMe'] ?? false)===true;
         $group=str_ends_with($chat,'@g.us') || str_ends_with($chat,'@broadcast');
-        $author=$key['participant'] ?? $info['participant'] ?? ($fromMe ? $ownJid : ($group ? null : $chat));
+        $author=self::resolveWebMessageAuthor($info,$chat,$ownJid);
         $event=['id'=>$id,'chat'=>$chat,'fromMe'=>$fromMe,'timestamp'=>$info['messageTimestamp'] ?? 0,
             'key'=>[...$key,'remoteJid'=>$chat],'proto'=>$proto,'type'=>$decoded['kind'] ?? 'unknown',
             'text'=>$decoded['text'] ?? null,'data'=>$decoded['data'] ?? [],'webMessageInfo'=>$info,'history'=>true];
@@ -80,6 +80,20 @@ final class HistoryStore
         if (is_string($secret) && strlen($secret)===32 && is_string($author)) {
             $this->store->set('message-secrets',hash('sha256',self::jid($chat)."\0".$id),BinaryData::encode(['author'=>self::jid($author),'secret'=>$secret]));
         }
+    }
+
+    /** Shared by bulk history and secret-only import; never invent a group author.
+     * @internal
+     * @param array<string,mixed> $info
+     */
+    public static function resolveWebMessageAuthor(array $info,string $chat,?string $ownJid=null):?string
+    {
+        $key=$info['key']??[];
+        $original=$info['originalSelfAuthorUserJidString']??null;
+        $own=is_string($original)&&$original!==''?$original:$ownJid;
+        $multi=str_ends_with($chat,'@g.us')||str_ends_with($chat,'@broadcast');
+        $author=$key['participant']??$info['participant']??(($key['fromMe']??false)===true?$own:($multi?null:$chat));
+        return is_string($author)?self::jid($author):null;
     }
 
     /** @return array<string,mixed>|null */

@@ -17,6 +17,55 @@ final class HistorySyncImporterTest extends TestCase
     {
         return new HistorySyncImporter($this->store,static fn():array=>['meJid'=>'100:5@s.whatsapp.net'],['syncType'=>3,'progress'=>12],$persist);
     }
+
+    public function testHistoryAuthorsAndSecretsUseOriginalSelfIdentityInBothPersistenceModes():void
+    {
+        $cases=[
+            ['200@s.whatsapp.net',true,null,null,'100@s.whatsapp.net'],
+            ['200@s.whatsapp.net',true,null,'','100@s.whatsapp.net'],
+            ['200@s.whatsapp.net',true,null,'900:7@lid','900@lid'],
+            ['200@s.whatsapp.net',false,null,null,'200@s.whatsapp.net'],
+            ['200@s.whatsapp.net',false,null,'900:7@lid','200@s.whatsapp.net'],
+            ['100-200@g.us',true,null,'','100@s.whatsapp.net'],
+            ['100-200@g.us',false,'201:3@s.whatsapp.net',null,'201@s.whatsapp.net'],
+            ['100-200@g.us',false,null,null,null],
+            ['status@broadcast',true,null,'900:7@lid','900@lid'],
+        ];
+        foreach([true,false]as$persist)foreach($cases as$index=>[$chat,$fromMe,$participant,$original,$author]){
+            $id='author-'.(int)$persist.'-'.$index;
+            $info=['key'=>['id'=>$id,'fromMe'=>$fromMe],'message'=>[
+                'conversation'=>'Historical fixture','messageContextInfo'=>['messageSecret'=>str_repeat('s',32)]]];
+            if($participant!==null)$info['key']['participant']=$participant;
+            if($original!==null)$info['originalSelfAuthorUserJidString']=$original;
+            // Exercise the real WebMessageInfo wire field, including an explicitly empty string.
+            $info=\MVO\Protocol\SchemaCodec::decode('WebMessageInfo',\MVO\Protocol\SchemaCodec::encode('WebMessageInfo',$info));
+            $this->importer($persist)->item(['kind'=>'conversations.messages','conversationId'=>$chat,'value'=>['message'=>$info]]);
+            $secret=$this->store->get('message-secrets',hash('sha256',$chat."\0".$id));
+            self::assertSame($author,$secret===null?null:BinaryData::decode($secret)['author']);
+            if($persist){
+                $message=$this->history->getStoredMessage($chat,$id);
+                self::assertSame($author,$message['from']??null);
+                self::assertSame($chat,$message['chat']);
+                self::assertSame($fromMe,$message['fromMe']);
+                if(!str_ends_with($chat,'@g.us')&&!str_ends_with($chat,'@broadcast'))self::assertArrayNotHasKey('participant',$message);
+            }else self::assertNull($this->history->getStoredMessage($chat,$id));
+        }
+    }
+
+    public function testAnUnknownOwnHistoryAuthorIsNotReplacedByTheThreadPeer():void
+    {
+        foreach([true,false]as$persist)foreach([null,'','900:7@lid']as$index=>$original){
+            $id='unknown-own-'.(int)$persist.'-'.$index;$chat='200@s.whatsapp.net';
+            $info=['key'=>['id'=>$id,'fromMe'=>true],'messageSecret'=>str_repeat('s',32),'message'=>['conversation'=>'Fixture']];
+            if($original!==null)$info['originalSelfAuthorUserJidString']=$original;
+            $importer=new HistorySyncImporter($this->store,static fn():array=>[],[], $persist);
+            $importer->item(['kind'=>'conversations.messages','conversationId'=>$chat,'value'=>['message'=>$info]]);
+            $secret=$this->store->get('message-secrets',hash('sha256',$chat."\0".$id));
+            $author=$original==='900:7@lid'?'900@lid':null;
+            self::assertSame($author,$secret===null?null:BinaryData::decode($secret)['author']);
+            if($persist)self::assertSame($author,$this->history->getStoredMessage($chat,$id)['from']??null);
+        }
+    }
     /** @return list<array<string,mixed>> */
     private static function items():array
     {

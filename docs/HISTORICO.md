@@ -58,6 +58,8 @@ O telefone pode enviar notificações `HISTORY_SYNC_NOTIFICATION`. A biblioteca 
 
 São importados mensagens, metadados de conversas, push names, contatos, vínculos PN/LID e segredos de mensagens necessários para respostas criptografadas a enquetes/eventos. Blocos já processados não são baixados novamente. A expansão tem limite padrão de 64 MiB e cada registro protobuf, 16 MiB; o download usa o limite do `MediaTransfer`. Sem um sink, a expansão é limitada e bufferizada em PHP. A leitura do histórico local mantém apenas os melhores resultados da página em memória, embora precise percorrer o índice do chat.
 
+O autor das mensagens próprias usa `originalSelfAuthorUserJidString` quando informado pelo histórico. Um valor vazio é tratado como ausente e usa o JID da conta; o autor é salvo sem sufixo de dispositivo, tanto na mensagem quanto no segredo associado. Isso também se aplica à importação que conserva apenas estado criptográfico com `persist: false`. Sem autor conhecido, a importação não inventa a identidade do contato ou do grupo como autor de uma mensagem própria. A mudança não reescreve registros antigos: a recuperação autenticada das atualizações cifradas cobre esses registros quando possível.
+
 ## Consumir registros com `history.sink`
 
 Configure `historySink` no construtor antes de conectar. O contrato PHP é
