@@ -50,7 +50,7 @@ GROUPS['Mensagens'].append(('MESSAGE-OBSERVATIONS','Reações, revisões e obser
 GROUPS['Conta e estado'].append(('ACCOUNT-EXTENSIONS','Preferências e novos recursos da conta','docs/ACCOUNT_EXTENSIONS.md'))
 GROUPS['Conta e estado'].extend([('ACCOUNT-FEATURES','Atendentes e organização','docs/ACCOUNT_FEATURES.md'), ('AGENDAMENTOS','Agendar mensagens','docs/AGENDAMENTOS.md')])
 GROUPS['Começar'][1:1] = [('INSTALLATION','Instalar a biblioteca','docs/INSTALLATION.md'), ('GETTING-STARTED','Primeira integração','docs/GETTING_STARTED.md'), ('EXAMPLES','Exemplos em PHP','docs/EXAMPLES.md')]
-GROUPS['Conta e estado'].append(('PQXDH','Criptografia híbrida PQXDH','docs/PQXDH.md'))
+GROUPS['Conta e estado'].append(('PQXDH','Criptografia PQXDH e Noise','docs/PQXDH.md'))
 GROUPS['Ferramentas'].insert(0, ('LLMS','LLMs e agentes MCP','docs/LLMS.md'))
 GROUPS['Começar'][0] = ('inicio','Introdução','docs/INICIO.html')
 

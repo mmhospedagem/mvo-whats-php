@@ -25,6 +25,7 @@ final class NoisePeer extends WebSocket
     public string $clientPayload = '';
     public string $clientStatic = '';
     public bool $closed = false;
+    public bool $closeDuringHandshake = false;
     public string $routingInfo = '';
     /** @var list<BinaryNode> */
     public array $received = [];
@@ -102,6 +103,7 @@ final class NoisePeer extends WebSocket
                     $this->queue[]=$this->frames->encode(self::message([3=>self::message([1=>$ephemeral['public'],3=>$certificate])]));
                     $this->channel=$this->handshake->finish(false); $this->phase=2;
                     $this->enqueue(new BinaryNode('success',['t'=>'123']));
+                    if($this->closeDuringHandshake)$this->closed=true;
                     continue;
                 }
                 if ($this->resume) $this->handshake=new NoiseHandshake(NoiseHandshake::XX_FALLBACK);
@@ -126,6 +128,7 @@ final class NoisePeer extends WebSocket
                 $this->channel = $this->handshake->finish(false);
                 $this->phase = 2;
                 $this->enqueue(new BinaryNode('success', ['t' => '123']));
+                if($this->closeDuringHandshake)$this->closed=true;
             } else {
                 $this->received[] = (new BinaryCodec())->decode($this->channel->decrypt($frame), true);
             }
@@ -145,5 +148,6 @@ final class NoisePeer extends WebSocket
     }
 
     public function receive(float $timeoutSeconds = 20.0): ?string { return array_shift($this->queue); }
+    public function isConnected():bool { return !$this->closed; }
     public function close(): void { $this->closed = true; }
 }

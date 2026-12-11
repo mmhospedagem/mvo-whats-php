@@ -52,5 +52,6 @@ final class FakePairingSocket extends WebSocket
     }
     public function enqueue(BinaryNode $node):void { $this->queue[]=$this->responder->encode($node); }
     public function receive(float $timeoutSeconds=1.0):?string { return array_shift($this->queue); }
+    public function isConnected():bool { return !$this->closed; }
     public function close():void { $this->closed=true;$this->queue=[]; }
 }

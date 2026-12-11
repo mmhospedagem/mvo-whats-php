@@ -4,6 +4,8 @@ A biblioteca implementa WebSocket/TLS, handshake Noise XX com validação obriga
 
 **O Composer é somente um atalho de execução.** `composer connect:qr` chama `examples/connect.php`; geração, rotação do QR, autenticação, persistência e restauração são feitas pela biblioteca. Sua API usa `WaClient` diretamente e carrega as dependências com `vendor/autoload.php`, sem executar comandos Composer para conectar.
 
+Noise pós-quântico é uma opção explícita de `WaClient`: `noisePq: 'enable'` ou `noisePq: 'enforce'`, com ML-KEM-512 via FFI/OpenSSL 3.5+. O padrão `null` conserva o transporte clássico. Cadastre `noise_warning` para acompanhar indisponibilidade, fallback e a diferença do cliente Web ao usar uma sessão QR. Veja [modos, requisitos e persistência](PQXDH.md#noise-pós-quântico-da-conexão).
+
 ## Gatilhos públicos para integrar uma API
 
 | Método ou evento | Uso |

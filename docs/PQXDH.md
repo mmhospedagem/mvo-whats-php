@@ -1,4 +1,4 @@
-# Signal v4 e criptografia híbrida PQXDH
+# Criptografia pós-quântica: Signal e Noise
 
 O SDK implementa PQXDH para sessões individuais de aparelhos LID: X25519/X3DH, ML-KEM-1024 e Double Ratchet. A adaptação segue o [commit e81eeded da Zapo](https://github.com/vinikjkkj/zapo/commit/e81eededaf21788d022dca9170971db34ce06a69). As sessões Signal v3 continuam disponíveis com o formato clássico.
 
@@ -53,3 +53,38 @@ A adaptação PHP rejeita uma assinatura Kyber inválida e mantém as sessões a
 Os testes decifram os vetores públicos do WhatsApp Web publicados pela Zapo, exercitam mensagens e respostas pelos serviços PHP, reabertura da sessão, adulteração, consumo atômico, uploads, retries e o caminho sem provedor opcional. O backend OpenSSL 3.5 é executado de fato nesses testes quando disponível; o teste falha se `MVO_MLKEM_LIBRARY` aponta para uma instalação configurada que não funciona.
 
 Essas evidências locais não comprovam disponibilidade do recurso em uma conta real nem a resolução de um incidente específico de recebimento. A validação remota exige o provedor no worker, as propriedades da conta e uma mensagem nova recebida pelo WhatsApp.
+
+## Noise pós-quântico da conexão
+
+O [commit 6c90fc8 da Zapo](https://github.com/vinikjkkj/zapo/commit/6c90fc87894f61ea8617f6b72cb9d6781a02a837) adiciona ML-KEM-512 à camada Noise entre o worker e o servidor WhatsApp. Essa opção é independente do PQXDH/ML-KEM-1024 das mensagens: ativar uma não ativa a outra e não depende das propriedades Signal citadas acima. Os dois tamanhos de KEM têm interfaces PHP separadas para impedir seu uso acidental no protocolo errado.
+
+```php
+use MVO\WaClient;
+
+$client = new WaClient(
+    sessionId: 'cliente-123',
+    authDirectory: __DIR__ . '/auth',
+    noisePq: 'enable',
+);
+$client->on('noise_warning', static function (array $event): void {
+    error_log($event['code'] . ': ' . $event['message']);
+});
+$client->connect();
+$client->run();
+```
+
+| `noisePq` | Comportamento |
+| --- | --- |
+| `null` (padrão) | Conserva XX/IK/XXfallback clássico, sem carregar o provedor KEM para Noise. |
+| `'enable'` | Tenta PQ. Se o handshake PQ falhar, as próximas tentativas usam o clássico até um handshake bem-sucedido. Depois disso, uma nova conexão pode tentar PQ novamente. Sem provedor, segue clássico e avisa uma vez. |
+| `'enforce'` | Exige PQ e nunca faz downgrade. Sem provedor ML-KEM-512, `connect()` lança uma exceção antes de abrir qualquer socket. Erros seguem a política normal de reconexão quando aplicável. |
+
+Configure FFI/OpenSSL 3.5+ e `MVO_MLKEM_LIBRARY` conforme os requisitos acima. `noise_warning` entrega `{code, message}`: `pq_unavailable`, `pq_companion` ou `pq_fallback`. No fallback, `type` e `reason` preservam a causa original para diagnóstico. A opção aceita sessões mobile e companions por QR/código. O cliente Web de referência não usa esse handshake PQ; optar por ele em uma sessão companion produz um transporte diferente, informado uma vez pelo aviso. O SDK mantém a verificação obrigatória dos certificados.
+
+O primeiro handshake usa XXkem-FS; uma sessão registrada com as duas chaves estáticas salvas pode usar IKkem-FS. Se o servidor responder com uma chave estática no ServerHello, usa XXkem-FSfallback, ainda pós-quântico. Sem a chave PQ estática, faz XXkem-FS completo, mesmo se houver uma chave X25519 anterior.
+
+A chave efêmera ML-KEM-512 do ServerHello serve somente ao handshake completo. A chave de reconexão vem exclusivamente de `success.attrs.static_pq_key`, base64 canônico com ou sem padding, decodificado em exatamente 800 bytes. Valores inválidos são ignorados e não apagam uma chave válida. Credenciais salvam `serverStaticPqKey` como bytes ao lado de `serverStaticKey`; mudar a chave X25519 descarta a PQ anterior. O contêiner binário de credenciais existente preserva esse campo sem migração SQL. Mantenha o diretório persistente e o lock exclusivo da sessão.
+
+Para transporte personalizado, `sessionFactory` deve retornar uma `NoiseSession` conectada quando PQ for selecionado. `WaClient` aplica a política e as credenciais antes de `start()`. Um `NodeSession` arbitrário é recusado para evitar declarar `enforce` sem poder aplicá-lo. No uso direto, `NoiseSession` aceita `pqMode`, `serverStaticPqKey` e um provedor opcional `kem: MlKem512`; um `pqMode` definido sem provedor falha antes de enviar dados. `noiseKem` em `WaClient` permite injetar um provedor ML-KEM-512 compatível. Nenhum desses controles altera o pareamento ou as preferências de leitura/presença.
+
+Os testes locais com OpenSSL 3.5 real cobrem os três handshakes, tráfego cifrado nos dois sentidos, frames fragmentados/agrupados, reconexão com chave persistida, fallback temporário, falta de provedor, ciphertext adulterado, certificado inválido e encerramento durante o handshake. A CI nativa exige esses testes sem skips; a suíte clássica verifica que o caminho padrão e o PQXDH de mensagens continuam funcionando. Isso não constitui homologação com os servidores ou aplicativos reais do WhatsApp.

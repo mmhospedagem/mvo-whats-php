@@ -15,7 +15,7 @@ use MVO\Protocol\BinaryData;
 use MVO\Mobile\{PrimaryCredentials,MobileService,RegistrationService,TcpSocket};
 use MVO\Signal\{SignalProtocol,SignalStore};
 use MVO\Voip\VoipService;
-use MVO\Transport\{ConnectionFailure,NodeSession,NoiseSession,WebSocket,SessionRestartRequired,WaVersion};
+use MVO\Transport\{ConnectionFailure,NodeSession,NoiseSession,NoisePq,NoisePqPolicy,WebSocket,SessionRestartRequired,WaVersion};
 
 /** Blocking PHP client. Credentials and Signal state survive transport and process restarts. */
 final class WaClient
@@ -73,6 +73,9 @@ final class WaClient
     private \Closure $versionResolver;
     private string $activeVersion;
     private bool $versionRefreshed=false;
+    private NoisePqPolicy $noisePolicy;
+    private bool $noiseUnsupportedWarned=false;
+    private bool $noiseCompanionWarned=false;
     private ?Services $services=null;
     private ?AppStateService $appState=null;
     private ?SignalStore $stateStore=null;
@@ -171,7 +174,11 @@ final class WaClient
         private readonly bool $historyRequireFullSync = false,
         private readonly ?\MVO\History\HistorySyncSink $historySink = null,
         private readonly bool $historyPersist = true,
+        private readonly ?string $noisePq = null,
+        ?\MVO\Crypto\MlKem512 $noiseKem = null,
     ) {
+        NoisePq::validateMode($noisePq);
+        $this->noisePolicy=new NoisePqPolicy($noisePq,$noisePq===null?null:($noiseKem??\MVO\Crypto\OpenSslMlKem512::available()));
         if (!$historyPersist && $historySink===null) throw new \InvalidArgumentException('Disabling history persistence requires a history sink');
         WaVersion::validate($version);
         if (!is_finite($reconnectMinSeconds) || !is_finite($reconnectMaxSeconds) || $reconnectMinSeconds <= 0 || $reconnectMaxSeconds < $reconnectMinSeconds) throw new \InvalidArgumentException('Invalid reconnect limits');
@@ -735,6 +742,7 @@ final class WaClient
     /** Resume the persisted linked identity, or start pairing when this is a new session. */
     public function connect(): void {
         if ($this->running || $this->session !== null) throw new \LogicException('Client already started');
+        $this->noisePolicy->requireAvailable();
         $this->store->acquire();
         $generation=++$this->connectionGeneration;
         $this->running = true; $this->reconnectAttempt = 0; $this->versionRefreshed=false;
@@ -773,6 +781,15 @@ final class WaClient
         if (!$this->running || $generation!==$this->connectionGeneration) return;
         $this->pairingReady = false; $this->pairingCodeActive = false; $this->pairingRefsExpired = false; $this->reconnectRequested = false; $this->postLoginPending = false; $this->loginReceived = false;
         $this->reconnectAt = null; $this->connectedAt = null;
+        $pqMode=$this->noisePolicy->forAttempt();
+        if($this->noisePq!==null&&$this->noisePolicy->kem===null&&!$this->noiseUnsupportedWarned){
+            $this->noiseUnsupportedWarned=true;
+            $this->emit('noise_warning',['code'=>'pq_unavailable','message'=>'ML-KEM-512 unavailable; using classic Noise']);
+        }elseif($pqMode!==null&&$this->mobileDeviceInfo===null&&!$this->noiseCompanionWarned){
+            $this->noiseCompanionWarned=true;
+            $this->emit('noise_warning',['code'=>'pq_companion','message'=>'PQ Noise opt-in differs from the reference WhatsApp Web transport']);
+        }
+        if(!$this->running||$generation!==$this->connectionGeneration)return;
         $session=($this->sessionFactory)();
         if (!$this->running || $generation!==$this->connectionGeneration) {
             if ($session!==$this->session) try{$session->close();}catch(\Throwable){}
@@ -819,8 +836,26 @@ final class WaClient
         $loginCredentials = [...$this->credentials,'connectAttemptCount'=>$this->successfulConnections];
         $payload = $this->mobileDeviceInfo!==null ? \MVO\Mobile\ClientPayload::login($loginCredentials,$this->mobileDeviceInfo) : ($this->isRegistered() ? ClientPayload::login($loginCredentials,$this->activeVersion) : ClientPayload::registration($this->credentials,$this->activeVersion,requireFullSync:$this->historyRequireFullSync));
         $key = $this->credentials['noiseKeyPair'];
-        $serverStaticKey = $session->start($key['private'],$key['public'],$payload);
-        if (!$this->running || $generation!==$this->connectionGeneration) return;
+        if($session instanceof NoiseSession){
+            $session->configurePq($pqMode,$this->isRegistered()?($this->credentials['serverStaticPqKey']??null):null,$this->noisePolicy->kem);
+        }elseif($pqMode!==null){
+            throw new \LogicException('PQ Noise requires a NoiseSession from the session factory');
+        }
+        try{
+            $serverStaticKey = $session->start($key['private'],$key['public'],$payload);
+        }catch(\Throwable $error){
+            if(!$this->running||$generation!==$this->connectionGeneration)return;
+            if($pqMode!==null&&$this->noisePolicy->handshakeFailed()){
+                $this->emit('noise_warning',['code'=>'pq_fallback','message'=>'PQ Noise handshake failed; the next attempt uses classic Noise','type'=>get_class($error),'reason'=>$error->getMessage()]);
+                if(!$this->running||$generation!==$this->connectionGeneration)return;
+                if($this->autoReconnect)throw new ConnectionFailure('PQ Noise handshake failed; retrying with classic Noise','',true);
+            }
+            throw $error;
+        }
+        if (!$this->running || $generation!==$this->connectionGeneration || $session!==$this->session) return;
+        if($session instanceof NoiseSession&&!$session->isAlive())throw new \RuntimeException('WebSocket connection ended during Noise handshake');
+        $this->noisePolicy->established();
+        if(($this->credentials['serverStaticKey']??null)!==$serverStaticKey)unset($this->credentials['serverStaticPqKey']);
         $this->credentials['serverStaticKey'] = $serverStaticKey;
         $this->store->save($this->credentials);
         if ($generation!==$this->connectionGeneration) return;
@@ -1386,6 +1421,8 @@ final class WaClient
             $this->loginReceived = true;
             $this->pairingRestartAt = null;
             $this->successfulConnections++;
+            $pqKey=NoisePq::successKey($node->attrs['static_pq_key']??null);
+            if($pqKey!==null)$this->credentials['serverStaticPqKey']=$pqKey;
             $this->credentials['loginCounter'] = ($this->credentials['loginCounter'] ?? 0)+1;
             $this->credentials['meLid'] = $node->attrs['lid'] ?? $this->credentials['meLid'];
             $this->store->save($this->credentials); $this->removeQr(); $this->postLoginPending = true; return;

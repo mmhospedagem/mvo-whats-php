@@ -54,7 +54,7 @@ jobs:
         run: composer package
 
   pq:
-    name: PQXDH and video metadata · Linux OpenSSL 3.5
+    name: PQ Noise, PQXDH and video · Linux OpenSSL 3.5
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -75,7 +75,9 @@ jobs:
           --security-opt no-new-privileges --tmpfs /tmp:rw,nosuid,size=128m
           -v "$PWD:/sdk:ro" mvo-pq-test vendor/bin/phpunit
           --do-not-cache-result --cache-directory /tmp/phpunit --fail-on-skipped
-          tests/phpunit/MlKemTest.php tests/phpunit/SignalPqxdhTest.php
+          tests/phpunit/MlKemTest.php tests/phpunit/MlKem512Test.php
+          tests/phpunit/NoisePqNativeTest.php tests/phpunit/WaClientNoisePqNativeTest.php
+          tests/phpunit/SignalPqxdhTest.php
           tests/phpunit/PostQuantumServiceTest.php tests/phpunit/MessageServicePqTest.php
           tests/phpunit/VideoRotationKeyFrameTest.php tests/phpunit/StoreLifecycleContractTest.php
 

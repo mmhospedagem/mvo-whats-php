@@ -12,6 +12,16 @@ require_once __DIR__ . '/../fixtures/NoisePeer.php';
 
 final class NoiseSessionTest extends TestCase
 {
+    public function testClosedHandshakeCannotEstablishClassicXxIkOrFallback():void
+    {
+        foreach([[false,false],[true,false],[true,true]]as[$resume,$fallback]){
+            $peer=new NoisePeer(resume:$resume,fallback:$fallback);$peer->closeDuringHandshake=true;
+            $session=new NoiseSession($peer,rootPublicKey:$peer->root['public'],serverStaticKey:$resume?$peer->server['public']:null);
+            $key=Crypto::x25519KeyPair();
+            try{$session->start($key['private'],$key['public'],'payload');self::fail('Established a closed Noise transport');}
+            catch(\RuntimeException $e){self::assertStringContainsString('ended during Noise handshake',$e->getMessage());self::assertFalse($session->isAlive());}
+        }
+    }
     public function testIkResumeAuthenticatesKnownStaticAndExchangesTraffic():void {
         $peer=new NoisePeer(resume:true);
         $client=Crypto::x25519KeyPair();

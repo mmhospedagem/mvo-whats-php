@@ -18,7 +18,7 @@
 
 O protocolo executa em PHP. Não é necessário instalar Node.js, npm, Apache ou um banco SQL externo para conectar e trocar mensagens. O backend padrão usa SQLite.
 
-PQXDH requer adicionalmente FFI e uma biblioteca OpenSSL 3.5+ com ML-KEM-1024, descoberta ou configurada por `MVO_MLKEM_LIBRARY`. O recurso depende das propriedades anunciadas pelo servidor; sem provedor, o SDK mantém Signal clássico. Veja [PQXDH](PQXDH.md).
+PQXDH requer adicionalmente FFI e uma biblioteca OpenSSL 3.5+ com ML-KEM-1024, descoberta ou configurada por `MVO_MLKEM_LIBRARY`. O recurso depende das propriedades anunciadas pelo servidor; sem provedor, o SDK mantém Signal clássico. Noise pós-quântico usa ML-KEM-512 no mesmo provedor, com ativação explícita `noisePq`; `enforce` recusa a conexão sem ele. Veja [PQXDH e Noise](PQXDH.md).
 
 Recursos opcionais: `gd` para miniaturas; `sockets` e `ffi` para componentes de chamadas; FFmpeg/ffprobe para conversões e captura de mídia; drivers adicionais para outros backends. Consulte [Mídia](MIDIA.md), [Armazenamento](STORES.md) e [VoIP](VOIP.md) antes de habilitá-los. Bibliotecas nativas são específicas do sistema operacional: uma DLL de Windows não é executada no Linux.
 
