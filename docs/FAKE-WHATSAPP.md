@@ -53,6 +53,8 @@ php -c .dev/php.ini examples/fake-whatsapp.php client-code .cache/fake-code
 
 Receber um protobuf no peer falso não prova que o WhatsApp Web exibirá botões daquele conteúdo. O simulador não implementa chamadas/relays, MEX/business/newsletter, todas as operações administrativas de grupo, registro de número móvel, Shortcake ou passkeys. Essas operações precisam de rotas e verificações adicionais.
 
+Para testar o recebimento nativo de `<status>`, `FakePeer::sendMessage($to, $content, ['asStatus' => true])` e `sendConversation($to, $text, ['asStatus' => true])` usam Signal/SenderKey reais e preservam essa tag em conversas individuais e grupos. `replaySentMessage($id)` mantém a tag, o destino original, o autor e o ciphertext; não transforma a reentrega em outra conversa. `FakeProtocol::buildStatus($attrs, $content)` também cria uma stanza bruta explícita para testar ACKs e envelopes inválidos. São ferramentas locais; não publicam nos servidores reais do WhatsApp.
+
 As fixtures de pareamento também exercitam a espera por `515`/fechamento após
 ADV, o prazo alternativo de 15 segundos, o cancelamento por `stop()` e o
 registro do código pendente no transporte substituto. A suíte confere o prazo

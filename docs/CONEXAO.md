@@ -162,14 +162,29 @@ Essa configuração não altera uma sessão já vinculada.
 
 Outros eventos: `auth_qr_expired`, `auth_code_expired`, `auth_code_refresh`, `error` e `node`. `node` contém a stanza bruta e pode incluir dados sensíveis; o exemplo `--verbose` registra somente tag, tipo e código.
 
-O transporte confirma nós `<status>` recebidos diretamente do servidor com
-`ack class="status"`, preservando o ID, o remetente e os atributos de roteamento.
-O ACK exige `id` e `from` presentes e não vazios; se faltar um deles, o nó segue
-para os handlers sem criar identificador ou destino de confirmação. Um ID `"0"`
-continua sendo um identificador não vazio e é preservado literalmente.
-Essa confirmação não marca uma publicação como visualizada nem cria um evento
-de mensagem a partir de conteúdo ainda não decodificado. O caminho de mensagens
-de Status em `status@broadcast` continua independente.
+Nós `<status>` com `id`, `from` e `type` não vazios, fora de newsletters,
+percorrem o mesmo caminho de descriptografia e persistência de `<message>`.
+O evento `message` só é emitido após autenticação. Recebimento, ACK e recibo de
+entrega não marcam a publicação como visualizada. Um ID `"0"` é preservado.
+
+O ACK/NACK usa `class="status"` somente quando a tag recebida é `<status>`.
+O fallback preserva `type` e `participant`; newsletters omitem o participante
+no ACK normal. Sem `type`, o NACK usa erro `490`, ou `500` para newsletter,
+preservando o participante. Sem `id`/`from`, não inventa confirmação/destino.
+Newsletters não são decodificadas pelo caminho genérico de `<status>`.
+
+Filtros e `ignoreKey()` também alcançam `<status>` e confirmam o nó descartado.
+Um handler registrado que retorna `true` consome a stanza e assume seu ACK.
+No fallback não consumido, `debug_unhandled_stanza` recebe `{node, reason:
+"unhandled.status"}` depois da confirmação, quando possível. Assim, uma falha
+nesse observador não impede o ACK. O evento bruto `node` continua anterior ao
+despacho e mantém as regras de cancelamento por `stop()`.
+
+Recibos de entrega usam `class="status"` para `status@broadcast` e Status de
+grupo: tag `<status>` de grupo ou `<message>` com `<meta is_group_status="true">`.
+O ACK de um `<message>` desses continua com classe `message`. Recibos de retry
+não recebem essa classe; após o limite, o NACK de `<status>` usa erro `500`.
+Essas regras foram adaptadas do commit Zapo `63722dc`, com validação local.
 
 Se o servidor encerrar o stream com um filho `<ack class="status">`, sem código
 explícito nem conflito, `autoReconnect=true` agenda a retomada usando a mesma

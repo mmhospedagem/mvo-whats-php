@@ -1,5 +1,7 @@
 # MVO Whats PHP
 
+Status nativo (Zapo 63722dc, 2026-12-11): `<status>` válido fora de newsletters é descriptografado e persistido como mensagem, sem visualização automática. ACK/NACK segue a tag recebida; recibos de entrega seguem o contexto de Status pessoal/grupo. Sem tipo: NACK 490, ou 500 para newsletter. Filtros confirmam descartes; handlers que consomem o nó controlam seu ACK. Simulador suporta `asStatus` e replay do envelope original. Validação local; veja docs/CONEXAO.md e docs/MENSAGENS.md.
+
 Sugestões nativas por mensagem: a operação `suggested-reply` consulta `FetchSuggestedReply` com o stanza ID recebido e PN/LID confirmados, retornando texto/erro sem enviar mensagens. Resultados podem ser nulos conforme a liberação da conta. Contrato Android recuperado; veja docs/BUSINESS.md.
 
 Atualizações cifradas próprias (Zapo dbd6833, 2026-12-10): recupera edições e votos comparando o `fromMe` relativo do alvo com o da atualização. Grupos/status usam o participante quando necessário. Pares próprios PN/LID vêm depois dos existentes e continuam exigindo AES-GCM. O histórico usa `originalSelfAuthorUserJidString` não vazio ou o JID da conta, com o mesmo autor na mensagem e no segredo, inclusive com `persist: false`. Testes locais; homologação real pendente. Veja docs/MENSAGENS.md e docs/HISTORICO.md.

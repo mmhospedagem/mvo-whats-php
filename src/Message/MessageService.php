@@ -2,7 +2,7 @@
 declare(strict_types=1);
 namespace MVO\Message;
 
-use MVO\Protocol\{BinaryCodec,BinaryData,BinaryNode,Jid,SchemaCodec};
+use MVO\Protocol\{BinaryCodec,BinaryData,BinaryNode,Jid,SchemaCodec,StatusStanza};
 use MVO\Media\{MediaTransfer,MediaExpiredException};
 use MVO\History\{AlbumInbox,HistoryService,InteractionStore,StatusStore};
 use MVO\Signal\{SignalProtocol,SignalStore};
@@ -1447,7 +1447,7 @@ final class MessageService
             if (in_array($type,['retry','enc_rekey_retry'],true)) $this->queueRecipientRetry($node);
             return true;
         }
-        if ($node->tag !== 'message') return false;
+        if ($node->tag !== 'message'&&!StatusStanza::canProcess($node)) return false;
         $this->incoming($node);
         return true;
     }
@@ -2296,8 +2296,11 @@ final class MessageService
         return ['id'=>self::uint(self::nodeBytes($key->child('id'),3)),'public'=>self::nodeBytes($key->child('value'),1568),'signature'=>self::nodeBytes($key->child('signature'),64)];
     }
 
-    private function ack(BinaryNode $node, string $class): void
+    private function ack(BinaryNode $node, string $class,?string $error=null): void
     {
+        if($node->tag==='status'){
+            $ack=StatusStanza::ack($node,$error);if($ack!==null)($this->sendNode)($ack);return;
+        }
         $attrs = ['class'=>$class,'to'=>$node->attrs['from'] ?? 's.whatsapp.net'];
         foreach (['id','type','participant','recipient'] as $name) if (isset($node->attrs[$name])) $attrs[$name] = $node->attrs[$name];
         ($this->sendNode)(new BinaryNode('ack', $attrs));
@@ -2322,6 +2325,7 @@ final class MessageService
                 else{$attrs['to']=$sender;$attrs['recipient']=$chat->bare();unset($attrs['participant']);}
             }
         }
+        if(StatusStanza::isContext($node))$attrs['class']='status';
         $this->receipts->enqueue(new BinaryNode('receipt', $attrs));
     }
 
@@ -2329,7 +2333,7 @@ final class MessageService
     {
         $key = hash('sha256', $node->attrs['from']."\0".$node->attrs['id']);
         $count = (int) ($this->store->get('message-retries', $key) ?? '0')+1;
-        if ($count > 3) { $this->ack($node, 'message'); return; }
+        if ($count > 3) { $this->ack($node, 'message',$node->tag==='status'?'500':null); return; }
         $this->store->set('message-retries', $key, (string) $count);
         $retry = ['count'=>(string) $count,'id'=>$node->attrs['id'],'v'=>'1'];
         if($reason>0)$retry['error']=(string)$reason;

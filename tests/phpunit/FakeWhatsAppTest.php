@@ -24,6 +24,25 @@ final class FakeWhatsAppTest extends TestCase
         $service->initialize();return [$server,$service,$store,$credentials];
     }
     private function pump(FakeProtocol $server,MessageService $client):void {for($i=0;$i<20;$i++){$nodes=$server->drainOutbound(self::OWN);if($nodes===[])return;foreach($nodes as $node)$client->handleNode($node);}}
+    public function testStatusPeerAndGroupSendsReplayTheirOriginalEnvelopeAndAddressing():void
+    {
+        foreach([false,true]as$group){
+            $events=[];[$server,$client,$store]=$this->setupProtocol($events);$peer=$server->createPeer(self::PEER);
+            $to=$group?'120363000000000001@g.us':self::OWN;
+            if($group)$server->createGroup($to,'Status fixture',[self::OWN,self::PEER]);
+            $id=$peer->sendConversation($to,'Encrypted status fixture',['asStatus'=>true]);
+            $nodes=$server->drainOutbound(self::OWN);self::assertCount(1,$nodes);$first=$nodes[0];
+            self::assertSame('status',$first->tag);self::assertSame($id,$first->attrs['id']);
+            self::assertSame($group?$to:self::PEER,$first->attrs['from']);
+            if($group)self::assertSame(self::PEER,$first->attrs['participant']);
+            $client->handleNode($first);self::assertSame('Encrypted status fixture',$client->history()->store->getMessage($group?$to:self::PEER,$id)['text']);
+            $count=count($events);$peer->replaySentMessage($id);$replay=$server->drainOutbound(self::OWN);self::assertCount(1,$replay);
+            self::assertSame($first->tag,$replay[0]->tag);
+            foreach(['id','from','type','participant']as$field)self::assertSame($first->attrs[$field]??null,$replay[0]->attrs[$field]??null);
+            $client->handleNode($replay[0]);self::assertCount($count,$events,'Replay must not create a second message');
+            $server->close();$store->close();
+        }
+    }
     public function testRealSignalFanoutReplyEditRevokeReactionAndReplay():void
     {
         $events=[];[$server,$client,$store]=$this->setupProtocol($events);$peer=$server->createPeer(self::PEER);$second=$server->createPeer('5522000000000:2@s.whatsapp.net');

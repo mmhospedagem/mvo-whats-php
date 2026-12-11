@@ -5,7 +5,7 @@ As versões da biblioteca seguem versionamento semântico. Mudanças no protocol
 ## Em desenvolvimento — WhatsApp
 
 - Adaptação do commit Zapo `dbd6833` (#357): autoria do original usa os dois `fromMe` relativos, com recuperação de edições/votos próprios também em grupos e status/broadcasts. Pares próprios PN/LID são deduplicados depois dos existentes, com AES-GCM obrigatório e rejeição de autoria própria indevida em mensagens do contato. O histórico usa o autor próprio original quando informado, tratando vazio como ausente; mensagem e segredo preservam o mesmo autor sem dispositivo, inclusive sem persistência em massa. Validação por testes locais de Signal, sender keys, histórico e transporte; homologação real pendente.
-- ACK de `<status>` exige `id` e `from` não vazios, conforme a adaptação anterior do PR Zapo #358.
+- Adaptação do commit Zapo `63722dc` (#358): `<status>` válido fora de newsletters é descriptografado e persistido pelo caminho de mensagens. ACK/NACK usa a tag recebida; recibos de entrega usam o contexto de Status pessoal/grupo. Sem tipo, NACK `490` (`500` em newsletter); sem ID/origem, nenhuma confirmação inventada. Filtros confirmam descartes e handlers que consomem o nó controlam seu ACK. Retry sem classe adicional, NACK final de Status `500`, deduplicação sem leitura automática e simulador com `asStatus`/replay do envelope original. Validação local, sem homologação real desta alteração.
 
 - Compatibilidade com Zapo `d0590fc` (#353): figurinhas Lottie/com áudio mantêm `mediatype=sticker`, inclusive em envelopes vazios. Contexto interno preserva citações e temporizadores sem modificar referências PHP do chamador. Regressões locais cobrem envelopes, mídia, Signal individual e grupos; reprodução no aplicativo não homologada.
 

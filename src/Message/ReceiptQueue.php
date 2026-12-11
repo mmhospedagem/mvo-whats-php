@@ -28,7 +28,7 @@ final class ReceiptQueue
 
     public function enqueue(BinaryNode $node):void
     {
-        if ($node->tag!=='receipt' || empty($node->attrs['id']) || empty($node->attrs['to'])) throw new \InvalidArgumentException('Invalid queued receipt');
+        if ($node->tag!=='receipt' || ($node->attrs['id']??'')==='' || ($node->attrs['to']??'')==='') throw new \InvalidArgumentException('Invalid queued receipt');
         $this->load();
         $encoded=(new BinaryCodec())->encode($node);
         $key=hash('sha256',$encoded);

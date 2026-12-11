@@ -78,6 +78,21 @@ final class StatusProtocolTest extends TestCase
         self::assertSame([],array_filter($this->sent[self::BOB],static fn(BinaryNode $node):bool=>($node->attrs['type']??null)==='read'));
         $bob->handleNode($incoming);self::assertCount(2,$this->events[self::BOB]);
     }
+    public function testNativeStatusEnvelopeDecryptsPersistsAndDoesNotMarkItViewed():void
+    {
+        $alice=$this->service(self::ALICE);$bob=$this->service(self::BOB);
+        $alice->sendBroadcast(StatusStore::CHAT,'Top-level Status',['200@lid'],['id'=>'top-level-status']);
+        $message=$this->incoming($this->messages[self::ALICE][0],self::ALICE,self::BOB);
+        $status=new BinaryNode('status',$message->attrs+['type'=>'text'],$message->content);
+        self::assertTrue($bob->handleNode($status));self::assertSame('Top-level Status',$bob->statusStore()->getStatus('top-level-status','100@lid')['text']);
+        self::assertFalse($bob->statusStore()->getStatus('top-level-status','100@lid')['viewed']);
+        $receipt=$this->sent[self::BOB][0];self::assertSame('receipt',$receipt->tag);self::assertSame('status',$receipt->attrs['class']);
+        self::assertArrayNotHasKey('type',$receipt->attrs);self::assertSame(self::ALICE,$receipt->attrs['participant']);
+        $before=count($this->events[self::BOB]);$bob->handleNode($status);self::assertCount($before,$this->events[self::BOB]);
+        self::assertSame($receipt->attrs,$this->sent[self::BOB][1]->attrs);
+        $bob->handleNode($message);self::assertCount($before,$this->events[self::BOB],'Changing the transport tag must not redeliver the same message');
+        self::assertSame($receipt->attrs,$this->sent[self::BOB][2]->attrs);
+    }
     public function testUncertainPublicationRetainsAudienceCiphertextAndRetryAfterRestart():void
     {
         $alice=$this->service(self::ALICE);$this->timeout=true;try{$alice->sendBroadcast(StatusStore::CHAT,'Pending',['200@lid'],['id'=>'pending']);self::fail('Expected timeout');}catch(\RuntimeException){}

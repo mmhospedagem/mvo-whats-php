@@ -43,18 +43,23 @@ final class FakePeer
     /** @return list<array<string,mixed>> */
     public function messages():array {$out=[];foreach($this->store->entries('fake-peer-messages',1000) as $bytes)$out[]=BinaryData::decode($bytes);return $out;}
     /** @param string|array<string,mixed> $content
+     * @param array{asStatus?:bool} $options
      * @return array{id:string,to:string,devices:list<string>} */
-    public function sendMessage(string $to,string|array $content):array
+    public function sendMessage(string $to,string|array $content,array $options=[]):array
     {
+        if(array_diff(array_keys($options),['asStatus'])!==[]||(array_key_exists('asStatus',$options)&&!is_bool($options['asStatus'])))throw new \InvalidArgumentException('Invalid fake message options');
         $target=Jid::recipient($to)->canonical();$to=(string)$target;$built=ContentBuilder::build($content,$target->bare());$id='FAKE'.strtoupper(bin2hex(random_bytes(10)));
-        if($target->server==='g.us'){$plan=$this->groups->plan($to);$node=$this->groups->prepare($to,$id,$built['bytes'],$built['attrs']['type'] ?? 'text',null,$plan);$devices=$plan['devices'];$this->server->routeMessage($this->jid,$node);$this->groups->acknowledge($id);}
+        if($target->server==='g.us'){$plan=$this->groups->plan($to);$node=$this->groups->prepare($to,$id,$built['bytes'],$built['attrs']['type'] ?? 'text',null,$plan);$devices=$plan['devices'];}
         else{$devices=$target->device!==0 ? [$to] : ($this->server->devices([$to])[$to] ?? []);if($devices===[])throw new \UnexpectedValueException('No fake destination devices');$this->ensure($devices);$participants=[];
             foreach($devices as $device){$enc=$this->signal->encrypt($device,MessageCodec::pad($built['bytes']));$participants[]=new BinaryNode('to',['jid'=>$device],[new BinaryNode('enc',['type'=>$enc['type'],'v'=>'2'],$enc['ciphertext'])]);}
-            $node=new BinaryNode('message',['id'=>$id,'to'=>$to,'type'=>$built['attrs']['type'] ?? 'text'],[new BinaryNode('participants',[],$participants)]);$this->server->routeMessage($this->jid,$node);}
+            $node=new BinaryNode('message',['id'=>$id,'to'=>$to,'type'=>$built['attrs']['type'] ?? 'text'],[new BinaryNode('participants',[],$participants)]);}
+        if(($options['asStatus']??false)===true)$node=FakeProtocol::buildStatus($node->attrs,$node->content);
+        $this->server->routeMessage($this->jid,$node);if($target->server==='g.us')$this->groups->acknowledge($id);
         $this->store->set('fake-peer-outbox',$id,(new BinaryCodec())->encode($node));return ['id'=>$id,'to'=>$to,'devices'=>$devices];
     }
     public function replaySentMessage(string $id):void {$bytes=$this->store->get('fake-peer-outbox',$id) ?? throw new \OutOfBoundsException('Unknown fake outgoing message');$this->server->routeMessage($this->jid,(new BinaryCodec())->decode($bytes));}
-    public function sendConversation(string $to,string $text):string {return $this->sendMessage($to,$text)['id'];}
+    /** @param array{asStatus?:bool} $options */
+    public function sendConversation(string $to,string $text,array $options=[]):string {return $this->sendMessage($to,$text,$options)['id'];}
     public function sendMessageEdit(string $to,string $targetId,string $text):string {return $this->sendMessage($to,['type'=>'raw','message'=>['protocolMessage'=>['key'=>['remoteJid'=>$to,'fromMe'=>true,'id'=>$targetId],'type'=>14,'editedMessage'=>['conversation'=>$text],'timestampMs'=>(int)floor(microtime(true)*1000)]]])['id'];}
     public function sendMessageRevoke(string $to,string $targetId):string {return $this->sendMessage($to,['type'=>'raw','message'=>['protocolMessage'=>['key'=>['remoteJid'=>$to,'fromMe'=>true,'id'=>$targetId],'type'=>0]]])['id'];}
     public function sendReaction(string $to,string $targetId,string $emoji):string {return $this->sendMessage($to,['type'=>'raw','message'=>['reactionMessage'=>['key'=>['remoteJid'=>$to,'fromMe'=>false,'id'=>$targetId],'text'=>$emoji,'senderTimestampMs'=>(int)floor(microtime(true)*1000)]]])['id'];}

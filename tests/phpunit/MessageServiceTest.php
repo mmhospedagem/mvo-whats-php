@@ -545,7 +545,7 @@ final class MessageServiceTest extends TestCase
         self::assertSame([],$this->store->entries('receipt-queue'));
     }
 
-    /** @return array<string,array{string,bool,bool}> */
+    /** @return array<string,array{string,bool,bool}|array{string,bool,bool,string,bool,bool}> */
     public static function groupReceiptCases():array
     {
         return [
@@ -553,11 +553,15 @@ final class MessageServiceTest extends TestCase
             'own phone LID'=>['88880000000@lid',true,false],
             'remote participant'=>['5522000000000:2@s.whatsapp.net',false,false],
             'peer priority'=>['5511000000000@s.whatsapp.net',false,true],
+            'native group status'=>['5522000000000:2@s.whatsapp.net',false,false,'status',false,true],
+            'group message flagged as status'=>['5522000000000:2@s.whatsapp.net',false,false,'message',true,true],
+            'native status from own device'=>['88880000000@lid',true,false,'status',false,true],
+            'native status peer category'=>['5511000000000@s.whatsapp.net',false,true,'status',false,true],
         ];
     }
 
     #[DataProvider('groupReceiptCases')]
-    public function testAuthenticatedGroupReceiptPreservesGroupParticipantAndCategory(string $author,bool $lid,bool $peerCategory):void
+    public function testAuthenticatedGroupReceiptPreservesGroupParticipantAndCategory(string $author,bool $lid,bool $peerCategory,string $tag='message',bool $groupStatus=false,bool $statusClass=false):void
     {
         if($lid)$this->credentials['meLid']='88880000000:5@lid';
         $group='100-200@g.us';$remote=$this->peers([$author])[$author];$key=$this->store->generatePreKeys(1)[0];
@@ -568,15 +572,38 @@ final class MessageServiceTest extends TestCase
         $direct=$remote['signal']->encrypt($target,MessageCodec::pad($distribution));
         $encrypted=$senderKeys->encrypt($group,$author,MessageCodec::pad(MessageCodec::text('Group receipt fixture')));
         $attrs=['id'=>'group-receipt','from'=>$group,'participant'=>$author];if($peerCategory)$attrs['category']='peer';
-        $node=new BinaryNode('message',$attrs,[new BinaryNode('enc',['type'=>$direct['type'],'v'=>'2'],$direct['ciphertext']),new BinaryNode('enc',['type'=>'skmsg','v'=>'2'],$encrypted)]);
+        if($tag==='status')$attrs['type']='text';
+        $children=[new BinaryNode('enc',['type'=>$direct['type'],'v'=>'2'],$direct['ciphertext']),new BinaryNode('enc',['type'=>'skmsg','v'=>'2'],$encrypted)];
+        if($groupStatus)$children[]=new BinaryNode('meta',['is_group_status'=>'true']);
+        $node=new BinaryNode($tag,$attrs,$children);
         $service=$this->service(static fn():BinaryNode=>throw new \LogicException('No group query'));$service->handleNode($node);
         self::assertSame('Group receipt fixture',$this->events[0][1]['text']);
         $expected=['id'=>'group-receipt','to'=>$group,'participant'=>$author];
         if($peerCategory)$expected['type']='peer_msg';elseif($author!=='5522000000000:2@s.whatsapp.net')$expected['type']='sender';
+        if($statusClass)$expected['class']='status';
         self::assertSame($expected,$this->sent[0]->attrs);self::assertArrayNotHasKey('recipient',$this->sent[0]->attrs);
         self::assertSame([],$this->store->entries('receipt-queue'),'Group receipts complete on a successful transport write too');
         $ack=['class'=>'receipt','id'=>'group-receipt','from'=>$group,'participant'=>$author];if(isset($expected['type']))$ack['type']=$expected['type'];
         $service->handleNode(new BinaryNode('ack',$ack));self::assertSame([],$this->store->entries('receipt-queue'));
+    }
+
+    public function testStatusDecryptFailuresKeepRetryReceiptsUnclassifiedAndTerminalAckMatchesTag():void
+    {
+        foreach([
+            ['status','5522000000000:9@s.whatsapp.net',null],['status','100-200@g.us','5522000000000:9@s.whatsapp.net'],
+            ['message','status@broadcast','5522000000000:9@s.whatsapp.net'],['message','100-200@g.us','5522000000000:9@s.whatsapp.net'],
+        ]as$index=>[$tag,$from,$participant]){
+            $this->sent=[];$this->events=[];$id='STATUS-FAIL-'.$index;
+            $attrs=['id'=>$id,'from'=>$from,'type'=>'text'];if($participant!==null)$attrs['participant']=$participant;
+            $node=new BinaryNode($tag,$attrs,[new BinaryNode('enc',['type'=>'msg'],str_repeat('x',32)),new BinaryNode('meta',['is_group_status'=>'true'])]);
+            $service=$this->service(static fn():never=>throw new \LogicException('No status retry query'));
+            for($attempt=0;$attempt<4;$attempt++)$service->handleNode($node);
+            self::assertCount(4,$this->sent);
+            foreach(array_slice($this->sent,0,3)as$receipt){self::assertSame('receipt',$receipt->tag);self::assertSame('retry',$receipt->attrs['type']);self::assertArrayNotHasKey('class',$receipt->attrs);}
+            $ack=$this->sent[3];self::assertSame('ack',$ack->tag);self::assertSame($tag,$ack->attrs['class']);self::assertSame($id,$ack->attrs['id']);
+            self::assertSame($participant,$ack->attrs['participant']??null);if($tag==='status')self::assertSame('500',$ack->attrs['error']);
+            self::assertSame([],array_filter($this->events,static fn(array $event):bool=>$event[0]==='message'));
+        }
     }
 
     /** A real Signal envelope from another own device, not a mocked receipt() call. */

@@ -63,13 +63,15 @@ final class WaClientStatusAckTest extends TestCase
         $node=new BinaryNode('status',$attrs,[$body]);
         $session->sent=[];$session->incoming[]=$node;$client->poll(0);
         self::assertCount(1,$session->sent);self::assertSame('ack',$session->sent[0]->tag);
-        self::assertSame(['class'=>'status','id'=>'TOP-STATUS','to'=>$from,'type'=>'media','participant'=>'77770000000:3@lid','recipient'=>'88880000000@lid'],$session->sent[0]->attrs);
+        $expected=['class'=>'status','id'=>'TOP-STATUS','to'=>$from,'type'=>'media'];
+        if(!str_ends_with($from,'@newsletter'))$expected['participant']='77770000000:3@lid';
+        self::assertSame($expected,$session->sent[0]->attrs);
         self::assertSame([],$events);self::assertTrue($client->isConnected());
         $session->incoming[]=$node;$client->poll(0);self::assertCount(2,$session->sent,'Offline redelivery must be acknowledged again');
         self::assertSame($session->sent[0]->attrs,$session->sent[1]->attrs);
     }
 
-    public function testAckPrecedesCustomConsumerAndCannotBeSuppressedByIgnoreFilter():void
+    public function testIgnoredStatusIsAckedAndDoesNotReachCustomConsumer():void
     {
         $session=new StatusAckNodeSession();$client=$this->client(fn()=>$session);$client->connect();$this->login($client,$session);$session->sent=[];
         $client->ignoreKey(['id'=>'CUSTOM-STATUS']);$handled=0;
@@ -78,7 +80,46 @@ final class WaClientStatusAckTest extends TestCase
             self::assertCount(1,$session->sent);self::assertSame('status',$session->sent[0]->attrs['class']);return true;
         });
         $session->incoming[]=new BinaryNode('status',['id'=>'CUSTOM-STATUS','from'=>'123@newsletter']);$client->poll(0);
-        self::assertSame(1,$handled);self::assertSame(['class'=>'status','id'=>'CUSTOM-STATUS','to'=>'123@newsletter'],$session->sent[0]->attrs);
+        self::assertSame(0,$handled);self::assertSame(['class'=>'status','id'=>'CUSTOM-STATUS','to'=>'123@newsletter','error'=>'500'],$session->sent[0]->attrs);
+    }
+
+    public function testCustomStatusConsumerOwnsItsAcknowledgement():void
+    {
+        $session=new StatusAckNodeSession();$client=$this->client(fn()=>$session);$client->connect();$this->login($client,$session);$session->sent=[];$handled=0;
+        $client->registerIncomingHandler(static function(BinaryNode $node)use(&$handled):bool{if($node->tag!=='status')return false;++$handled;return true;});
+        $session->incoming[]=new BinaryNode('status',['id'=>'OWNED','from'=>'123@newsletter','type'=>'media']);$client->poll(0);
+        self::assertSame(1,$handled);self::assertSame([],$session->sent);
+    }
+
+    public function testUnhandledStatusIsAnsweredBeforeAThrowingDebugListener():void
+    {
+        $session=new StatusAckNodeSession();$client=$this->client(fn()=>$session);$client->connect();$this->login($client,$session);$session->sent=[];
+        $client->on('debug_unhandled_stanza',static function(array $event)use($session):void{
+            self::assertSame('unhandled.status',$event['reason']);self::assertCount(1,$session->sent);
+            throw new \LogicException('Synthetic unhandled observer');
+        });
+        $session->incoming[]=new BinaryNode('status',['id'=>'DEBUG','from'=>'123@newsletter','type'=>'media','participant'=>'200:3@lid']);
+        try{$client->poll(0);self::fail('Observer failure was lost');}catch(\LogicException $error){self::assertSame('Synthetic unhandled observer',$error->getMessage());}
+        self::assertSame(['class'=>'status','id'=>'DEBUG','to'=>'123@newsletter','type'=>'media'],$session->sent[0]->attrs);
+    }
+
+    public function testEncryptedStatusTraversesTheClientMessagePipelineInsteadOfOnlyAcking():void
+    {
+        $session=new StatusAckNodeSession();$client=$this->client(fn()=>$session);$client->connect();$this->login($client,$session);$session->sent=[];$events=[];
+        $client->on('message',static function(array $event)use(&$events):void{$events[]=$event;});
+        $store=new SignalStore($this->directory.'/default/state.sqlite');$key=$store->generatePreKeys(1)[0];
+        $peerStore=new SignalStore(':memory:');$credentials=CredentialStore::fresh();$credentials['meJid']='5511888888888:3@s.whatsapp.net';
+        $signal=new \MVO\Signal\SignalProtocol($peerStore,$credentials);
+        $signal->ensureSession($this->credentials['meJid'],['registrationId'=>$this->credentials['registrationId'],
+            'identityKey'=>$this->credentials['identityKeyPair']['public'],'signedPreKey'=>$this->credentials['signedPreKey'],'preKey'=>$key]);
+        $cipher=$signal->encrypt($this->credentials['meJid'],\MVO\Message\MessageCodec::pad(\MVO\Message\MessageCodec::text('Native status envelope')));
+        $node=new BinaryNode('status',['id'=>'0','from'=>$credentials['meJid'],'type'=>'text'],[new BinaryNode('enc',['type'=>$cipher['type']],$cipher['ciphertext'])]);
+        $session->incoming[]=$node;$client->poll(0);
+        self::assertCount(1,$events);self::assertSame('Native status envelope',$events[0]['text']);
+        self::assertSame('receipt',$session->sent[0]->tag);self::assertArrayNotHasKey('class',$session->sent[0]->attrs);
+        self::assertSame('0',$session->sent[0]->attrs['id']);self::assertSame('Native status envelope',$client->history()->getMessage('5511888888888@s.whatsapp.net','0')['text']);
+        $session->incoming[]=$node;$client->poll(0);self::assertCount(1,$events);self::assertCount(2,$session->sent);
+        $store->close();$peerStore->close();
     }
 
     public static function missingStatusIdentifiers():iterable
@@ -101,7 +142,7 @@ final class WaClientStatusAckTest extends TestCase
     {
         $session=new StatusAckNodeSession();$client=$this->client(fn()=>$session);$client->connect();$this->login($client,$session);$session->sent=[];
         $session->incoming[]=new BinaryNode('status',['id'=>'0','from'=>'status@broadcast']);$client->poll(0);
-        self::assertCount(1,$session->sent);self::assertSame(['class'=>'status','id'=>'0','to'=>'status@broadcast'],$session->sent[0]->attrs);
+        self::assertCount(1,$session->sent);self::assertSame(['class'=>'status','id'=>'0','to'=>'status@broadcast','error'=>'490'],$session->sent[0]->attrs);
     }
 
     public function testRawNodeCallbackStopPreventsAnyWriteAfterStop():void
@@ -116,7 +157,7 @@ final class WaClientStatusAckTest extends TestCase
     {
         $session=new StatusAckNodeSession();$client=$this->client(fn()=>$session);$client->connect();$this->login($client,$session);$session->sent=[];$handled=0;
         $session->afterStatusAck=static function()use($client):void{$client->stop();};
-        $client->registerIncomingHandler(static function()use(&$handled):bool{++$handled;return true;});
+        $client->on('debug_unhandled_stanza',static function()use(&$handled):void{++$handled;});
         $session->incoming[]=new BinaryNode('status',['id'=>'STOP-DURING-ACK','from'=>'123@newsletter']);$client->poll(0);
         self::assertCount(1,$session->sent);self::assertSame(0,$handled);self::assertFalse($client->isRunning());
     }

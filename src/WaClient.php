@@ -4,7 +4,7 @@ namespace MVO;
 
 use MVO\Auth\{CredentialStore,PairingFlow,ShortcakeFlow};
 use MVO\Message\MessageService;
-use MVO\Protocol\{BinaryNode,ClientPayload,Jid};
+use MVO\Protocol\{BinaryNode,ClientPayload,Jid,StatusStanza};
 use MVO\Plugin\{PluginDefinition,PluginHost};
 use MVO\Store\KeyValueStore;
 use MVO\Service\{Services,OfflineResumeService,IncomingEvents,NewsletterInbox,AbPropsService,IdentityService};
@@ -1412,22 +1412,15 @@ final class WaClient
         if ($node->tag==='notification' && ($node->attrs['type'] ?? '')==='server_sync') { $this->appState?->requestSync(); $this->nextAppStateSyncAt=min($this->nextAppStateSyncAt,$this->now()); }
         $this->offline?->handleNode($node);
         if ($generation!==$this->connectionGeneration) return;
-        if($node->tag==='status') {
-            // Protocol acknowledgement precedes application handlers; this does not decode or mark a Status viewed.
-            $id=$node->attrs['id']??null;$from=$node->attrs['from']??null;
-            if(is_string($id)&&$id!==''&&is_string($from)&&$from!==''){
-                $attrs=['class'=>'status','id'=>$id,'to'=>$from];
-                foreach(['type','participant','recipient']as$key)if(isset($node->attrs[$key]))$attrs[$key]=$node->attrs[$key];
-                $this->sendNode(new BinaryNode('ack',$attrs));
-            }
-            if($generation!==$this->connectionGeneration)return;
-        }
         // Own-device peer traffic contains protocol keys/history and cannot be ignored.
-        if (in_array($node->tag,['message','receipt','notification','call'],true) && ($node->attrs['category'] ?? '')!=='peer') {
+        if (in_array($node->tag,['message','status','receipt','notification','call'],true) && ($node->attrs['category'] ?? '')!=='peer') {
             foreach ($this->incomingFilters as $filter) {
                 $drop=$filter($node);
                 if ($generation!==$this->connectionGeneration) return;
                 if ($drop) {
+                    if($node->tag==='status'){
+                        $ack=StatusStanza::ack($node);if($ack!==null)$this->sendNode($ack);return;
+                    }
                     $attrs=['class'=>$node->tag,'id'=>$node->attrs['id'] ?? '', 'to'=>$node->attrs['from'] ?? 's.whatsapp.net'];
                     foreach (['type','participant'] as $key) if (isset($node->attrs[$key])) $attrs[$key]=$node->attrs[$key];
                     $this->sendNode(new BinaryNode('ack',$attrs)); return;
@@ -1443,6 +1436,11 @@ final class WaClient
         if ($this->dispatchServiceEvents($node)) return;
         if ($generation!==$this->connectionGeneration) return;
         if ($this->messages?->handleNode($node)) return;
+        if($node->tag==='status'){
+            $ack=StatusStanza::ack($node);if($ack!==null)$this->sendNode($ack);
+            if($generation!==$this->connectionGeneration)return;
+            $this->emit('debug_unhandled_stanza',['node'=>$node,'reason'=>'unhandled.status']);return;
+        }
         if ($node->tag === 'iq' && ($node->attrs['type'] ?? '') === 'get' && $node->child('ping') !== null) {
             $this->sendNode(new BinaryNode('iq',['type'=>'result','id'=>$node->attrs['id'] ?? '', 'to'=>$node->attrs['from'] ?? 's.whatsapp.net']));
         }
