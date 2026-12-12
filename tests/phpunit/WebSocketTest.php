@@ -85,6 +85,20 @@ final class WebSocketTest extends TestCase
         self::assertTrue($socket->isConnected());
     }
 
+    public function testHandledSignalInterruptsReadWithoutDisconnecting():void
+    {
+        if(!function_exists('pcntl_alarm')||!function_exists('pcntl_signal_get_handler'))self::markTestSkipped('POSIX signals are unavailable');
+        $socket=$this->peer('idle');$socket->connect();$interrupted=false;
+        $async=pcntl_async_signals(true);$previous=pcntl_signal_get_handler(SIGALRM);
+        pcntl_signal(SIGALRM,static function()use(&$interrupted):void{$interrupted=true;});
+        try{
+            pcntl_alarm(1);$start=microtime(true);
+            self::assertNull($socket->receive(3));
+            self::assertTrue($interrupted);self::assertLessThan(2.5,microtime(true)-$start);
+            self::assertTrue($socket->isConnected());self::assertNull($socket->receive(0.01));
+        }finally{pcntl_alarm(0);pcntl_signal(SIGALRM,$previous);pcntl_async_signals($async);}
+    }
+
     /** @return iterable<string,array{string}> */
     public static function invalidUpgrade(): iterable
     {

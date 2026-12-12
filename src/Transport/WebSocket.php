@@ -157,7 +157,7 @@ class WebSocket
         catch (\Throwable $error) { $this->disconnect(); throw $error; }
     }
 
-    /** Returns null on timeout; EOF and protocol failures throw. */
+    /** Returns null on timeout or interrupted read; EOF and protocol failures throw. */
     public function receive(float $timeoutSeconds = 20.0): ?string
     {
         $this->assertConnected();
@@ -275,7 +275,13 @@ class WebSocket
         $seconds = (int) floor($remaining);
         $microseconds = (int) (($remaining - $seconds) * 1000000);
         $ready = @stream_select($read, $writes, $except, $seconds, $microseconds);
-        if ($ready === false) throw new \RuntimeException('WebSocket stream selection failed');
+        if ($ready === false) {
+            // A handled POSIX signal wakes the owning worker loop. No bytes were
+            // read, and the transport is still valid; genuine select errors fail.
+            $error=error_get_last();
+            if(!$write&&str_contains($error['message']??'','[4]: Interrupted system call'))return false;
+            throw new \RuntimeException('WebSocket stream selection failed');
+        }
         return $ready > 0;
     }
 
