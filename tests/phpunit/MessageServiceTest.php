@@ -767,6 +767,47 @@ final class MessageServiceTest extends TestCase
         self::assertSame('product_list',$nodes[4]->child('biz')->child('list')->attrs['type']);
     }
 
+    public static function paymentFlows():iterable
+    {
+        yield 'order details'=>['review_and_pay','order_details'];
+        yield 'payment information'=>['payment_info','payment_info'];
+    }
+
+    #[DataProvider('paymentFlows')]
+    public function testPaymentFanoutAndDurableRetryKeepTheReceiverFlow(string $button,string $flow):void
+    {
+        $jid='5522000000000@s.whatsapp.net';$own=Jid::parse($this->credentials['meJid'])->bare();
+        $peers=$this->peers([$jid,$own]);$wire=null;$id=null;$attempt=0;$seen=[];
+        $interactive=['body'=>['text'=>'Cobrança de teste'],'nativeFlowMessage'=>['messageVersion'=>1,
+            'buttons'=>[['name'=>$button,'buttonParamsJson'=>'{"reference_id":"TEST_PAYMENT","currency":"BRL"}']]]];
+        $service=$this->service(function(BinaryNode $node)use($jid,$own,$peers,$flow,$interactive,&$wire,&$id,&$attempt,&$seen):BinaryNode{
+            if($node->tag==='iq'&&($node->attrs['xmlns']??'')==='usync')return self::devices([$jid=>[0],$own=>[0,5]]);
+            if($node->tag==='iq')return self::bundles($peers);
+            $bytes=(new BinaryCodec())->encode($node);$id=$node->attrs['id'];
+            $record=json_decode($this->store->get('message-outbox',$id),true,512,JSON_THROW_ON_ERROR);
+            self::assertSame($bytes,base64_decode($record['node'],true));
+            self::assertSame(['name'=>$flow],$node->child('biz')?->child('interactive')?->child('native_flow')?->attrs);
+            if($attempt++>0){self::assertSame($wire,$bytes);return new BinaryNode('ack',['class'=>'message','id'=>$id]);}
+            $wire=$bytes;
+            foreach($node->child('participants')->content as $recipient){
+                $target=$recipient->attrs['jid'];$enc=$recipient->child('enc');
+                $plain=$peers[$target]['signal']->decrypt($this->credentials['meJid'],$enc->attrs['type'],$enc->content);
+                $proto=MessageCodec::decode(MessageCodec::unpad($plain))['proto'];
+                if($target===$own){self::assertSame($jid,$proto['deviceSentMessage']['destinationJid']);$proto=$proto['deviceSentMessage']['message'];}
+                self::assertEquals($interactive,$proto['interactiveMessage']);$seen[]=$target;
+            }
+            throw new \RuntimeException('synthetic timeout');
+        });
+        try{$service->sendMessage($jid,['type'=>'raw','message'=>['interactiveMessage'=>$interactive]]);self::fail('Expected timeout');}
+        catch(\RuntimeException $error){if($error::class!==\RuntimeException::class)throw $error;self::assertSame('synthetic timeout',$error->getMessage());}
+        self::assertEqualsCanonicalizing([$jid,$own],$seen);
+        self::assertSame('unknown',$service->getMessageStatus($id)['status']);
+        $session=$this->store->getSession($jid);
+        self::assertSame('server_ack',$service->retryMessage($id)['status']);
+        self::assertSame($session,$this->store->getSession($jid));
+        $service->retryMessage($id);self::assertSame(2,$attempt,'ACKed payments must not be transmitted again');
+    }
+
     public function testNativeButtonsFanoutCopiesContextToOwnDevicesAndPersistsExactBusinessEnvelope():void
     {
         $jid='5522000000000@s.whatsapp.net'; $own=Jid::parse($this->credentials['meJid'])->bare();

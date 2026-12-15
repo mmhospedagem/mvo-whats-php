@@ -21,12 +21,20 @@ O envio combina os metadados do stanza com o contexto destinado aos outros apare
 
 - Mensagens `interactiveMessage` recebem `device_fanout=false` no stanza.
 - Botões comuns, legados e carrosséis recebem `biz` com `actual_actors=2`, `host_storage=2` e `privacy_mode_ts` em segundos, além do native flow `mixed` versão 9.
-- Pagamentos recebem `biz.native_flow_name`; a ação `send_location` usa um único nó `biz`, com `interactive` versão 1 e `native_flow` de nome `location_request_message`, sem versão forçada e sem `quality_control`. O Android aceita esse alias da mensagem para o botão `send_location`; o teste real recebeu recibos de entrega após essa troca. Os demais fluxos especiais mantêm sua estrutura própria.
+- Pagamentos usam um único `biz` com `interactive` (`type=native_flow`, `v=1`) e `native_flow.name=order_details` para `review_and_pay`, ou `payment_info` para a ação homônima, sem versão forçada no nome; a ação `send_location` usa um único nó `biz`, com `interactive` versão 1 e `native_flow` de nome `location_request_message`, sem versão forçada e sem `quality_control`. O Android aceita esse alias da mensagem para o botão `send_location`; o teste real recebeu recibos de entrega após essa troca. Os demais fluxos especiais mantêm sua estrutura própria.
 - Listas mantêm `type=media` e `enc.mediatype=list` também em conversas individuais; respostas de botões/listas recebem os companions correspondentes.
 - O contexto `MessageContextInfo` é preservado dentro e fora do envelope `deviceSentMessage` destinado aos outros aparelhos da própria conta. Mensagens interativas recebem um segredo de 32 bytes, persistido com a outbox.
 - O helper de respostas rápidas usa um payload mínimo, sem forçar `messageVersion=3` nem `messageParamsJson` vazio. A API `raw` permite campos adicionais quando necessários.
 
 Os metadados, timestamp, ID e ciphertext são gravados juntos antes do envio. `retryMessage($id)` repete o nó original, sem recalcular os metadados nem avançar o ratchet novamente.
+
+## Cobranças e pagamentos (15/12/2026)
+
+Foram observadas cobranças com PDF exibidas no Android remetente e como conteúdo incompatível no iPhone destinatário. A inspeção dos três stanzas persistidos mostrou somente `biz.native_flow_name=order_details`. A revisão substitui essa forma abreviada pelo envelope aninhado usado nas implementações atuais de [Zapo](https://github.com/vinikjkkj/zapo/blob/bcc917ef6d396bcf356e69d19ac8f1ee5bdceb23/src/transport/node/builders/message.ts) e [Baileys](https://github.com/WhiskeySockets/Baileys/blob/5224ba56b576a98435b1e8c5195a85aa5d22897d/packages/baileys/src/Utils/interactive-messages.ts).
+
+A mudança fica limitada a `review_and_pay` e `payment_info`. Valores, itens, Pix, boleto, link, PDF, JSON e versão do conteúdo são preservados. Quatro testes de formato falhavam antes da correção e passaram depois dela; testes Signal verificam o conteúdo no destinatário e no aparelho próprio e o retry com os mesmos bytes. Os demais formatos de botão mantêm seus envelopes existentes.
+
+Essas evidências confirmam a diferença de protocolo e a correção local. A confirmação de exibição no iPhone exige uma mensagem nova no aparelho afetado. O retorno `server_ack` e a renderização no aparelho do remetente não substituem essa homologação. Mensagens já aceitas não são reenviadas automaticamente.
 
 ## API de botões
 

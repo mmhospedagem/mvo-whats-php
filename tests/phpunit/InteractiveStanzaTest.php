@@ -72,7 +72,11 @@ final class InteractiveStanzaTest extends TestCase
         foreach (['payment_info'=>'payment_info','review_and_pay'=>'order_details'] as $name=>$flowName) {
             yield $name=>[
                 ['interactiveMessage'=>['nativeFlowMessage'=>['buttons'=>[['name'=>$name]]]]],
-                ['device_fanout'=>'false'], [['tag'=>'biz','attrs'=>['native_flow_name'=>$flowName]]],
+                ['device_fanout'=>'false'], [['tag'=>'biz','attrs'=>[],'content'=>[
+                    ['tag'=>'interactive','attrs'=>['type'=>'native_flow','v'=>'1'],'content'=>[
+                        ['tag'=>'native_flow','attrs'=>['name'=>$flowName]],
+                    ]],
+                ]]],
             ];
         }
         foreach (['mpm','cta_catalog','call_permission_request',

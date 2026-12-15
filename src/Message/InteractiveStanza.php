@@ -54,9 +54,12 @@ final class InteractiveStanza
                     new BinaryNode('native_flow',['name'=>'galaxy_message'],[new BinaryNode('extensions_metadata',$metadata)]),
                 ])]):new BinaryNode('biz',['native_flow_name'=>'galaxy_message']));
         } elseif (is_array($nativeFlow) && in_array($firstButtonName, ['review_and_pay','payment_info'], true)) {
-            $biz = new BinaryNode('biz', [
-                'native_flow_name'=>$firstButtonName === 'review_and_pay' ? 'order_details' : 'payment_info',
-            ]);
+            // Phone parsers discover the payment flow in the nested companion.
+            // A bare biz.native_flow_name can sync to our own phone while the receiver rejects it.
+            $name=$firstButtonName === 'review_and_pay' ? 'order_details' : 'payment_info';
+            $biz = new BinaryNode('biz', [], [new BinaryNode('interactive', ['type'=>'native_flow','v'=>'1'], [
+                new BinaryNode('native_flow', ['name'=>$name]),
+            ])]);
         } elseif (is_array($nativeFlow) && in_array($firstButtonName, self::SPECIAL_FLOWS, true)) {
             // These special flows use a nested business envelope for their flow metadata.
             $biz = new BinaryNode('biz', [], [new BinaryNode('biz', $businessAttrs, [
