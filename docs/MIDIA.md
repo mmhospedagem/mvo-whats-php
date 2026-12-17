@@ -141,7 +141,26 @@ Para binários em um payload JSON, utilize o formato `{"$base64":"..."}` disponi
 
 ## Pacotes de figurinhas
 
-Um pacote exige ao menos uma figurinha, um ícone de bandeja separado e uma miniatura de capa JPEG. Cada item do ZIP precisa de um nome de arquivo único; diretórios, caminhos relativos e colisões de nomes são rejeitados.
+Informe uma capa e de 1 a 60 figurinhas para gerar o pacote automaticamente. A biblioteca converte imagens estáticas para WebP de 512 × 512 e preserva os bytes de figurinhas WebP prontas, inclusive animação e EXIF. Cada figurinha pode ter até 1 MiB após a preparação. Figurinhas idênticas compartilham uma entrada no ZIP e mantêm a posição, os emojis e o rótulo de cada item da mensagem.
+
+```php
+$client->sendMessage($to, [
+    'type' => 'sticker-pack',
+    'name' => 'Minhas figurinhas',
+    'publisher' => 'Minha aplicação',
+    'packId' => 'meu-pacote-001',
+    'description' => 'Pacote criado em PHP',
+    'cover' => ['path' => __DIR__.'/capa.png'],
+    'stickers' => [
+        ['media' => ['path' => __DIR__.'/ola.webp'], 'emojis' => ['👋']],
+        ['media' => ['path' => __DIR__.'/feliz.png'], 'accessibilityLabel' => 'Rosto feliz'],
+    ],
+]);
+```
+
+Use arquivo local, stream aberto ou bytes explícitos. O percurso automático usa GD para preparar a capa estática como ícone PNG de 96 × 96 e miniatura JPEG de 252 × 252. A conversão de figurinhas que ainda não são WebP requer o encoder WebP do GD. `packId` e `description` são opcionais e também aceitam os nomes `stickerPackId` e `packDescription`.
+
+Para usar mídias já preparadas, passe `trayIcon` e `coverThumbnail` e informe o `fileName` de cada item. Cada entrada do ZIP deve ter nome único e sem diretórios.
 
 ```php
 $client->sendMessage($to, [
@@ -173,7 +192,7 @@ $client->sendMessage($to, [
 ]);
 ```
 
-O ZIP é criado em PHP, com entrada para o ícone de bandeja. Pacote e capa são enviados separadamente com seus domínios criptográficos correspondentes. O descritor retornado pelo recebimento de um pacote permite baixar o ZIP completo.
+O ZIP inclui o ícone de bandeja. Nas conversas cifradas, pacote e miniatura usam a mesma chave de mídia e domínios criptográficos distintos. Para canais, o pacote segue o upload de mídia do canal. O descritor recebido permite baixar o ZIP completo. A preparação automática e o upload foram validados localmente com mídia sintética. [Baileys #1561](https://github.com/WhiskeySockets/Baileys/pull/1561)
 
 ## Recebimento e download verificado
 

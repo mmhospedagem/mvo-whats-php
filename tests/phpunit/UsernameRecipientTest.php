@@ -5,7 +5,7 @@ namespace MVO\Tests;
 use MVO\Auth\CredentialStore;
 use MVO\Message\{MessageCodec,MessageService};
 use MVO\Protocol\{BinaryNode,Jid};
-use MVO\Service\{RecipientResolver,RecipientResolutionException,Services,ServiceException};
+use MVO\Service\{ProfileService,RecipientResolver,RecipientResolutionException,Services,ServiceException,UsernameErrorCode};
 use MVO\Signal\{SignalProtocol,SignalStore};
 use MVO\Transport\NodeSession;
 use MVO\WaClient;
@@ -58,6 +58,7 @@ final class UsernameRecipientTest extends TestCase
         yield ['cliente.exemplo','cliente.exemplo',true];
         yield [' @cliente.exemplo ','cliente.exemplo',true];
         yield ['@cliente.exemplo:1234','cliente.exemplo:1234',true];
+        yield ['@cliente.exemplo:AB12CD','cliente.exemplo:AB12CD',true];
         yield ['+55 (11) 90000-0001','5511900000001@s.whatsapp.net',false];
         yield ['120363000-123','120363000-123@g.us',false];
         yield ['8@lid','8@lid',false];
@@ -203,6 +204,132 @@ final class UsernameRecipientTest extends TestCase
         self::assertSame('8:7@lid',$client->resolveRecipient('8:7@lid')); self::assertSame(2,$session->usernameLookups);
     }
 
+    public function testAccountUsernameLifecycleSharesSessionAndPersistsConfirmedName(): void
+    {
+        $session = new UsernameNodeSession();
+        $session->mexResponses = [
+            ['data'=>['xwa2_username_check'=>['result'=>'FAILURE','suggestions'=>['nome.livre']]]],
+            ['data'=>['xwa2_username_get'=>['username_info'=>['username'=>'@nome.antes','state'=>'RESERVED','pin'=>'0012']]]],
+            ['data'=>['xwa2_username_get'=>['username_info'=>['username'=>'@nome.antes','state'=>'RESERVED']]]],
+            ['data'=>['xwa2_username_set'=>['result'=>'SUCCESS']]],
+            ['data'=>['xwa2_username_pin_set'=>['result'=>'SUCCESS']]],
+            ['data'=>['xwa2_username_pin_set'=>['result'=>'SUCCESS']]],
+            ['data'=>['xwa2_username_set'=>['result'=>'SUCCESS']]],
+            ['errors'=>[['message'=>'Absent','extensions'=>['error_code'=>404]]]],
+        ];
+        $client = $this->connected($session);
+        $profile = $client->profile();
+        self::assertSame(['available'=>false,'suggestions'=>['nome.livre']], $profile->checkUsernameAvailability('@nome.ocupado'));
+        self::assertSame(['username'=>'nome.antes','state'=>'RESERVED','key'=>'0012'], $profile->getUsername());
+        self::assertSame('nome.antes', $client->accountInfo()['username']);
+        self::assertTrue($client->profile(10)->setUsername('@nome.livre'));
+        self::assertSame('nome.livre', $client->accountInfo()['username']);
+        self::assertTrue($profile->setUsernameKey('AB12CD'));
+        self::assertTrue($profile->removeUsernameKey());
+        self::assertTrue($profile->removeUsername());
+        self::assertSame(['username'=>null,'state'=>null,'key'=>null], $profile->getUsername());
+        self::assertNull($client->accountInfo()['username']);
+
+        $check = $session->mexRequests[0];
+        self::assertSame('26122779627399568', $check['queryId']);
+        self::assertSame('nome.ocupado', $check['variables']->input);
+        self::assertMatchesRegularExpression('/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/D', $check['variables']->session_id);
+        self::assertSame('25757341163897635', $session->mexRequests[3]['queryId']);
+        self::assertSame(['input'=>'nome.livre','reserved'=>true,'session_id'=>$check['variables']->session_id,'source'=>'USER_INPUT'], (array) $session->mexRequests[3]['variables']);
+        self::assertSame(['pin'=>'AB12CD'], (array) $session->mexRequests[4]['variables']);
+        self::assertSame('9749436995157074', $session->mexRequests[4]['queryId']);
+        foreach ([1,2,5,6,7] as $index) {
+            self::assertInstanceOf(\stdClass::class, $session->mexRequests[$index]['variables']);
+            self::assertSame([], (array) $session->mexRequests[$index]['variables']);
+        }
+        $client->disconnect();
+        $store = new CredentialStore(dirname($client->sessionDirectory()));
+        try {
+            $credentials = $store->load();
+            self::assertArrayHasKey('meUsername', $credentials);
+            self::assertNull($credentials['meUsername']);
+            self::assertArrayNotHasKey('pin', $credentials);
+        } finally {
+            $store->close();
+        }
+    }
+
+    public function testOverlappingReadAcrossFacadesCannotOverwriteAUsernameChange(): void
+    {
+        $session = new UsernameNodeSession();
+        $client = $this->connected($session);
+        $other = $client->profile(10);
+        $session->mexResponses = [
+            static function () use ($other): array {
+                try {
+                    $other->getUsername();
+                    self::fail('Overlapping username read was accepted');
+                } catch (\LogicException $error) {
+                    self::assertStringContainsString('already in progress', $error->getMessage());
+                }
+                return ['data'=>['xwa2_username_get'=>['username_info'=>null]]];
+            },
+            ['data'=>['xwa2_username_set'=>['result'=>'SUCCESS']]],
+        ];
+        self::assertTrue($client->profile()->setUsername('nome.novo'));
+        self::assertFalse($session->mexRequests[1]['variables']->reserved);
+        self::assertCount(2, $session->mexRequests);
+        self::assertSame('nome.novo', $client->accountInfo()['username']);
+    }
+
+    public function testUsernameRefusalsKeepTheConfirmedAccountNameAndExposeServerCodes(): void
+    {
+        $session = new UsernameNodeSession();
+        $client = $this->connected($session);
+        $profile = $client->profile();
+        $session->mexResponses = [['data'=>['xwa2_username_set'=>['result'=>'SUCCESS']]]];
+        self::assertTrue($profile->setUsername('nome.antes', false, 'legacy-session'));
+        self::assertSame('legacy-session', $session->mexRequests[0]['variables']->session_id);
+        foreach (UsernameErrorCode::cases() as $code) {
+            $session->mexResponses = [['errors'=>[['message'=>'Refused','extensions'=>['error_code'=>(int)$code->value]]]]];
+            try {
+                $profile->setUsername('nome.novo', false);
+                self::fail('Refusal was treated as success');
+            } catch (ServiceException $error) {
+                self::assertSame($code->value, $error->serverCode);
+            }
+            self::assertSame('nome.antes', $client->accountInfo()['username']);
+        }
+        $session->mexResponses = [['data'=>['xwa2_username_set'=>['result'=>'FAILURE']]]];
+        self::assertFalse($profile->deleteUsername());
+        self::assertSame('nome.antes', $client->accountInfo()['username']);
+    }
+
+    public function testValidationReportsTheWebRulesBeforeSendingANode(): void
+    {
+        $cases = [
+            'a-' => 'INVALID_CHARACTER', 'ab' => 'INVALID_LENGTH', str_repeat('a', 36) => 'INVALID_LENGTH',
+            '123' => 'INVALID_NO_LETTERS', 'a..b' => 'INVALID_PERIODS', 'WWW.ab' => 'INVALID_WWW_PREFIX',
+            'name.COM' => 'INVALID_DOMAIN_SUFFIX', 'my_WhatsApp' => 'INVALID_WORD',
+        ];
+        $session = new UsernameNodeSession();
+        $profile = $this->connected($session)->profile();
+        foreach ($cases as $name=>$expected) {
+            self::assertSame($expected, ProfileService::validateUsername((string)$name));
+            try {
+                $profile->checkUsernameAvailability((string)$name);
+                self::fail('Invalid username was accepted');
+            } catch (\InvalidArgumentException $error) {
+                self::assertStringContainsString($expected, $error->getMessage());
+            }
+        }
+        foreach (['ab12cd','12345','AB12CD'."\n"] as $pin) {
+            try {
+                $profile->setUsernameKey($pin);
+                self::fail('Invalid pin was accepted');
+            } catch (\InvalidArgumentException $error) {
+                self::assertStringNotContainsString($pin, $error->getMessage());
+            }
+        }
+        self::assertNull(ProfileService::validateUsername(str_repeat('a', 35)));
+        self::assertSame([], $session->mexRequests);
+    }
+
     public function testNativeLookupFailureCannotPublishOrDeleteSession():void
     {
         $session=new UsernameNodeSession(); $client=$this->connected($session);
@@ -243,6 +370,8 @@ final class UsernameNodeSession implements NodeSession
     public int $published=0;
     public ?BinaryNode $bundle=null;
     public ?\Closure $onMessage=null;
+    public array $mexResponses=[];
+    public array $mexRequests=[];
     public function start(string $staticPrivate,string $staticPublic,string $clientPayload):string { return str_repeat('s',32); }
     public function sendNode(BinaryNode $node):void
     {
@@ -252,7 +381,15 @@ final class UsernameNodeSession implements NodeSession
         }
         if ($node->tag!=='iq' || !in_array($node->attrs['type'] ?? '',['get','set'],true)) return;
         $children=[];
-        if (($node->attrs['xmlns'] ?? '')==='usync') {
+        if (($node->attrs['xmlns'] ?? '')==='w:mex') {
+            $query = $node->child('query');
+            $payload = json_decode($query->content, false, 32, JSON_THROW_ON_ERROR);
+            TestCase::assertSame($query->attrs['query_id'], $payload->queryId);
+            $this->mexRequests[] = ['queryId'=>$payload->queryId,'variables'=>$payload->variables];
+            $response = array_shift($this->mexResponses) ?? throw new \UnexpectedValueException('Missing MEX response fixture');
+            if ($response instanceof \Closure) $response = $response();
+            $children = [new BinaryNode('result', [], json_encode($response, JSON_THROW_ON_ERROR))];
+        } elseif (($node->attrs['xmlns'] ?? '')==='usync') {
             $sync=$node->child('usync');
             if ($sync?->child('list')?->child('user')?->child('contact')?->attrs['username'] ?? false) {
                 ++$this->usernameLookups; $users=$this->usernameUsers;

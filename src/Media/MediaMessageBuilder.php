@@ -106,6 +106,8 @@ final class MediaMessageBuilder
             if (!isset($content[$field]) || !is_string($content[$field]) || trim($content[$field]) === '') throw new \InvalidArgumentException('Sticker pack requires '.$field);
         }
         if (!isset($content['stickers']) || !is_array($content['stickers']) || $content['stickers'] === []) throw new \InvalidArgumentException('Sticker pack requires at least one sticker');
+        $automatic = array_key_exists('cover', $content) && !isset($content['trayIcon']);
+        if ($automatic) $content = $this->prepareStickerPackImages($content);
         if (!isset($content['trayIcon']) || !is_array($content['trayIcon'])) throw new \InvalidArgumentException('Sticker pack requires trayIcon');
         $cover='';
         if (!$this->newsletter) {
@@ -117,17 +119,21 @@ final class MediaMessageBuilder
         $remaining = $this->transfer->maxBytes();
         foreach ([...array_values($content['stickers']),$content['trayIcon']] as $index => $entry) {
             if (!is_array($entry) || !isset($entry['fileName']) || !is_string($entry['fileName'])) throw new \InvalidArgumentException('Sticker pack entry requires fileName');
-            $bytes = MediaSource::read($entry['media'] ?? null,$remaining);
-            $remaining -= strlen($bytes);
-            if ($remaining <= 0) throw new \LengthException('Sticker pack ZIP exceeds maxBytes');
-            $entries[] = ['fileName'=>$entry['fileName'],'bytes'=>$bytes];
+            if (!$automatic || !isset($entries[$entry['fileName']])) {
+                $bytes = MediaSource::read($entry['media'] ?? null,$remaining);
+                $remaining -= strlen($bytes);
+                if ($remaining <= 0) throw new \LengthException('Sticker pack ZIP exceeds maxBytes');
+                $zipEntry = ['fileName'=>$entry['fileName'],'bytes'=>$bytes];
+                if ($automatic) $entries[$entry['fileName']] = $zipEntry;
+                else $entries[] = $zipEntry;
+            }
             if ($index < count($content['stickers'])) {
                 $sticker = ['fileName'=>$entry['fileName'],'emojis'=>$entry['emojis'] ?? [],'mimetype'=>$entry['mimetype'] ?? 'image/webp'];
                 foreach (['isAnimated','isLottie','accessibilityLabel','premium'] as $field) if (isset($entry[$field])) $sticker[$field] = $entry[$field];
                 $stickers[] = $sticker;
             }
         }
-        $zip = StickerPackZip::create($entries,$this->transfer->maxBytes());
+        $zip = StickerPackZip::create(array_values($entries),$this->transfer->maxBytes());
         if ($this->newsletter) {
             $bundle=$this->transfer->uploadNewsletter($zip,'sticker-pack'); unset($bundle['url']);
             $fields=$bundle+['stickerPackId'=>$content['stickerPackId'] ?? bin2hex(random_bytes(16)),'name'=>$content['name'],'publisher'=>$content['publisher'],'stickers'=>$stickers,'trayIconFileName'=>$content['trayIcon']['fileName'],'stickerPackSize'=>$bundle['fileLength'],'stickerPackOrigin'=>2];
@@ -148,5 +154,73 @@ final class MediaMessageBuilder
         ];
         foreach (['caption','packDescription','contextInfo'] as $field) if (isset($content[$field])) $fields[$field] = $content[$field];
         return ['stickerPackMessage'=>$fields];
+    }
+
+    /**
+     * @param array<string,mixed> $content
+     * @return array<string,mixed>
+     */
+    private function prepareStickerPackImages(array $content): array
+    {
+        $stickers = $content['stickers'];
+        if (!array_is_list($stickers) || count($stickers) > 60) {
+            throw new \InvalidArgumentException('Sticker pack requires a list of 1 to 60 stickers');
+        }
+        $id = $content['stickerPackId'] ?? $content['packId'] ?? bin2hex(random_bytes(16));
+        if (!is_string($id) || trim($id) === '') throw new \InvalidArgumentException('Invalid sticker pack ID');
+        $imageProcessor = $this->transfer->processor() ?? new MediaProcessor();
+        $maxBytes = $this->transfer->maxBytes();
+        $remaining = $maxBytes;
+        $unique = [];
+        $prepared = [];
+        foreach ($stickers as $sticker) {
+            if (!is_array($sticker)) throw new \InvalidArgumentException('Invalid sticker pack item');
+            $source = $sticker['media'] ?? $sticker['data'] ?? null;
+            $bytes = MediaSource::read($source, $maxBytes);
+            $metadata = [];
+            if (str_starts_with($bytes, 'RIFF') && substr($bytes, 8, 4) === 'WEBP') {
+                $metadata = MediaMetadata::probe($bytes, 'sticker');
+                $declaredLength = unpack('V', substr($bytes, 4, 4))[1] + 8;
+                if ($declaredLength !== strlen($bytes) || !isset($metadata['width'], $metadata['height'])) {
+                    throw new \InvalidArgumentException('Invalid WebP sticker');
+                }
+            } else {
+                $bytes = $imageProcessor->stickerPackImage($bytes, 'webp');
+            }
+            if (strlen($bytes) > 1048576) throw new \LengthException('Sticker pack item exceeds 1 MiB');
+            $fileName = hash('sha256', $bytes).'.webp';
+            if (!isset($unique[$fileName])) {
+                $remaining -= strlen($bytes);
+                if ($remaining <= 0) throw new \LengthException('Sticker pack ZIP exceeds maxBytes');
+                $unique[$fileName] = $bytes;
+            }
+            $prepared[] = [
+                'fileName' => $fileName,
+                'media' => ['bytes' => $unique[$fileName]],
+                'emojis' => $sticker['emojis'] ?? [],
+                'accessibilityLabel' => $sticker['accessibilityLabel'] ?? null,
+                'isAnimated' => $metadata['isAnimated'] ?? false,
+            ];
+        }
+        $cover = MediaSource::read($content['cover'], $maxBytes);
+        $content['stickers'] = $prepared;
+        $content['stickerPackId'] = $id;
+        $content['packDescription'] ??= $content['description'] ?? null;
+        $content['trayIcon'] = ['fileName'=>'tray.png','media'=>['bytes'=>$imageProcessor->stickerPackImage($cover, 'png')]];
+        if (!$this->newsletter) {
+            $content['coverThumbnail'] = ['bytes'=>$imageProcessor->stickerPackImage($cover, 'jpeg')];
+            $content['thumbnailWidth'] = $content['thumbnailHeight'] = 252;
+        }
+        // Validate caller-provided metadata before starting either upload.
+        \MVO\Protocol\SchemaCodec::encode('Message.StickerPackMessage', [
+            'stickerPackId' => $id,
+            'name' => $content['name'],
+            'publisher' => $content['publisher'],
+            'stickers' => array_map(static fn (array $entry): array => array_filter(
+                array_intersect_key($entry, array_flip(['fileName','emojis','accessibilityLabel','isAnimated'])),
+                static fn (mixed $value): bool => $value !== null,
+            ), $prepared),
+        ] + array_intersect_key(array_filter($content, static fn (mixed $value): bool => $value !== null), array_flip(['caption','packDescription','contextInfo'])));
+        return $content;
     }
 }

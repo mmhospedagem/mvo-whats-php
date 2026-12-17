@@ -197,6 +197,109 @@ final class MediaMessageBuilderTest extends TestCase
         StickerPackZip::create([['fileName'=>'sticker.webp','bytes'=>str_repeat('x',30)],['fileName'=>'tray.png','bytes'=>'xx']],200);
     }
 
+    public function testStickerPackFromOneCoverKeepsAnimationAndBuildsBothEncryptedAssets(): void
+    {
+        if (!extension_loaded('gd') || !function_exists('imagewebp') || !class_exists(\ZipArchive::class)) {
+            self::markTestSkipped('Requires GD WebP and ZIP for independent media verification');
+        }
+        // Two lossless 8x8 WebP frames with different colors.
+        $animated = base64_decode('UklGRoQAAABXRUJQVlA4WAoAAAACAAAABwAABwAAQU5JTQYAAAAAAAAAAABBTk1GKAAAAAAAAAAAAAcAAAcAAGQAAAJWUDhMDwAAAC8HwAEABxD9j/4HIqL/AQBBTk1GKAAAAAAAAAAAAAcAAAcAAGQAAABWUDhMDwAAAC8HwAEABxDR//4HIqL/AQA=', true);
+        $png = self::coverPng();
+        $pack = $this->fixture()->prepare([
+            'type'=>'sticker-pack', 'packId'=>'meu-pacote', 'name'=>'Pack', 'publisher'=>'PHP',
+            'description'=>'Pacote de teste', 'cover'=>['bytes'=>$png],
+            'stickers'=>[
+                ['media'=>['bytes'=>$animated], 'emojis'=>['👋']],
+                ['data'=>['bytes'=>$png], 'accessibilityLabel'=>'Imagem azul'],
+                ['media'=>['bytes'=>$animated], 'emojis'=>['😀']],
+            ],
+        ])['stickerPackMessage'];
+        self::assertCount(2, $this->requests);
+        self::assertStringContainsString('/mms/sticker-pack/', $this->requests[0]['url']);
+        self::assertStringContainsString('/mms/thumbnail-sticker-pack/', $this->requests[1]['url']);
+        $archive = MediaCrypto::decrypt($this->requests[0]['body'], 'sticker-pack', $pack['mediaKey'], $pack['fileSha256'], $pack['fileEncSha256']);
+        $jpeg = MediaCrypto::decrypt($this->requests[1]['body'], 'thumbnail-sticker-pack', $pack['mediaKey'], $pack['thumbnailSha256'], $pack['thumbnailEncSha256']);
+        self::assertSame(strlen($archive), $pack['stickerPackSize']);
+        self::assertSame([252,252,IMAGETYPE_JPEG], array_slice(getimagesizefromstring($jpeg), 0, 3));
+        self::assertSame(base64_encode(hash('sha256', $jpeg, true)), $pack['imageDataHash']);
+        self::assertSame('meu-pacote', $pack['stickerPackId']);
+        self::assertSame('Pacote de teste', $pack['packDescription']);
+        self::assertSame([true,false,true], array_column($pack['stickers'], 'isAnimated'));
+        self::assertSame(['👋'], $pack['stickers'][0]['emojis']);
+        self::assertSame(['😀'], $pack['stickers'][2]['emojis']);
+        self::assertSame('Imagem azul', $pack['stickers'][1]['accessibilityLabel']);
+        $file = tempnam(sys_get_temp_dir(), 'mvo-auto-zip-');
+        $zip = new \ZipArchive();
+        try {
+            file_put_contents($file, $archive);
+            self::assertTrue($zip->open($file));
+            self::assertSame(3, $zip->numFiles);
+            self::assertSame($pack['stickers'][0]['fileName'], $pack['stickers'][2]['fileName']);
+            self::assertSame($animated, $zip->getFromName($pack['stickers'][0]['fileName']));
+            $sticker = $zip->getFromName($pack['stickers'][1]['fileName']);
+            self::assertSame([512,512,IMAGETYPE_WEBP], array_slice(getimagesizefromstring($sticker), 0, 3));
+            $tray = $zip->getFromName($pack['trayIconFileName']);
+            self::assertSame([96,96,IMAGETYPE_PNG], array_slice(getimagesizefromstring($tray), 0, 3));
+        } finally {
+            if ($zip->numFiles > 0) $zip->close();
+            unlink($file);
+        }
+        $built = ContentBuilder::build(['stickerPackMessage'=>$pack], '5511999999999@s.whatsapp.net');
+        self::assertSame('sticker_pack', $built['encAttrs']['mediatype']);
+        self::assertSame('sticker-pack', ContentDecoder::decode($built['bytes'])['kind']);
+    }
+
+    public function testSixtyStickersCanBePreparedForANewsletterWithAPlainArchive(): void
+    {
+        if (!extension_loaded('gd') || !function_exists('imagewebp')) self::markTestSkipped('Requires GD WebP');
+        $png = self::coverPng();
+        $pack = $this->fixture()->prepareNewsletter([
+            'type'=>'sticker-pack','name'=>'Pack','publisher'=>'PHP','cover'=>['bytes'=>$png],
+            'stickers'=>array_fill(0, 60, ['media'=>['bytes'=>$png]]),
+        ])['stickerPackMessage'];
+        self::assertCount(60, $pack['stickers']);
+        self::assertMatchesRegularExpression('/^[0-9a-f]{32}$/D', $pack['stickerPackId']);
+        self::assertCount(1, $this->requests);
+        self::assertStringContainsString('/newsletter/newsletter-sticker-pack/', $this->requests[0]['url']);
+        self::assertStringStartsWith("PK\x03\x04", $this->requests[0]['body']);
+        self::assertArrayNotHasKey('mediaKey', $pack);
+        self::assertArrayNotHasKey('thumbnailDirectPath', $pack);
+    }
+
+    public function testInvalidStickerPackInputFailsBeforeAnyUpload(): void
+    {
+        $webp = base64_decode('UklGRoQAAABXRUJQVlA4WAoAAAACAAAABwAABwAAQU5JTQYAAAAAAAAAAABBTk1GKAAAAAAAAAAAAAcAAAcAAGQAAAJWUDhMDwAAAC8HwAEABxD9j/4HIqL/AQBBTk1GKAAAAAAAAAAAAAcAAAcAAGQAAABWUDhMDwAAAC8HwAEABxDR//4HIqL/AQA=', true);
+        $padding = 'JUNK'.pack('V', 1048576).str_repeat("\0", 1048576);
+        $tooLarge = 'RIFF'.pack('V', strlen($webp)-8+strlen($padding)).substr($webp, 8).$padding;
+        foreach ([
+            [],
+            array_fill(0, 61, ['media'=>['bytes'=>$webp]]),
+            [['media'=>['bytes'=>substr($webp, 0, -10)]]],
+            [['media'=>['bytes'=>$tooLarge]]],
+            [['media'=>'https://example.org/untrusted.webp']],
+        ] as $stickers) {
+            try {
+                $this->fixture()->prepare(['type'=>'sticker-pack','name'=>'Pack','publisher'=>'PHP','cover'=>['bytes'=>'unused'], 'stickers'=>$stickers]);
+                self::fail('Invalid sticker pack was accepted');
+            } catch (\InvalidArgumentException|\LengthException) {
+                self::assertSame([], $this->requests);
+            }
+        }
+    }
+
+    private static function coverPng(): string
+    {
+        $image = imagecreatetruecolor(8, 4);
+        imagefill($image, 0, 0, imagecolorallocate($image, 20, 80, 200));
+        ob_start();
+        try {
+            imagepng($image);
+            return (string) ob_get_contents();
+        } finally {
+            ob_end_clean();
+        }
+    }
+
     private function fixture(): MediaTransfer
     {
         return new MediaTransfer(static fn(BinaryNode $node):BinaryNode=>new BinaryNode('iq',['type'=>'result'],[

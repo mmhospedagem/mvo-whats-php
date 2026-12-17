@@ -907,6 +907,47 @@ final class MessageServiceTest extends TestCase
         self::assertSame('%PDF-1.7 fixture',$service->downloadMedia($received));
     }
 
+    public function testSendsPreparedStickerPackThroughSignalFanout(): void
+    {
+        if (!extension_loaded('gd') || !function_exists('imagewebp')) self::markTestSkipped('Requires GD WebP');
+        $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAYAAACzzX7wAAAAFUlEQVR4nGMUT/u/hQEPYMInSR0FAByzAjjc89+nAAAAAElFTkSuQmCC', true);
+        $jid = '5522000000000@s.whatsapp.net';
+        $peers = $this->peers([$jid]);
+        $uploaded = [];
+        $captured = null;
+        $media = new MediaTransfer(
+            static fn (): BinaryNode => new BinaryNode('iq', ['type'=>'result'], [
+                new BinaryNode('media_conn', ['auth'=>'test','ttl'=>'3600'], [new BinaryNode('host', ['hostname'=>'mmg.whatsapp.net'])]),
+            ]),
+            static function (array $request) use (&$uploaded): array {
+                $uploaded[] = $request;
+                return ['status'=>200,'body'=>'{"url":"https://mmg.whatsapp.net/pack","direct_path":"/pack"}'];
+            },
+        );
+        $service = $this->service(function (BinaryNode $node) use ($jid, $peers, &$captured): BinaryNode {
+            if ($node->tag === 'iq' && ($node->attrs['xmlns'] ?? '') === 'usync') return self::devices([$jid=>[0]]);
+            if ($node->tag === 'iq') return self::bundles($peers);
+            $enc = $node->child('participants')->child('to')->child('enc');
+            self::assertSame('sticker_pack', $enc->attrs['mediatype']);
+            $plain = $peers[$jid]['signal']->decrypt($this->credentials['meJid'], $enc->attrs['type'], $enc->content);
+            $captured = MessageCodec::decode(MessageCodec::unpad($plain));
+            return new BinaryNode('ack', ['class'=>'message','id'=>$node->attrs['id']]);
+        }, $media);
+
+        $result = $service->sendMessage($jid, [
+            'type'=>'sticker-pack','name'=>'Pacote','publisher'=>'MVO','cover'=>['bytes'=>$png],
+            'stickers'=>[['media'=>['bytes'=>$png]]],
+        ]);
+        self::assertSame('server_ack', $result['status']);
+        self::assertCount(2, $uploaded);
+        self::assertSame('sticker-pack', $captured['kind']);
+        $pack = $captured['proto']['stickerPackMessage'];
+        self::assertSame('Pacote', $pack['name']);
+        self::assertSame('image/webp', $pack['stickers'][0]['mimetype']);
+        self::assertSame('tray.png', $pack['trayIconFileName']);
+        self::assertSame('/pack', $pack['thumbnailDirectPath']);
+    }
+
     public function testReceivedLocationWithBinaryThumbnailReplaysAfterCallbackFailure():void
     {
         $jid='5522000000000:2@s.whatsapp.net'; $peer=$this->peers([$jid])[$jid];

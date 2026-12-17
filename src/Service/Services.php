@@ -13,6 +13,8 @@ final class Services
     private ?GroupService $group=null;
     private ?CommunityService $community=null;
     private ?ProfileService $profile=null;
+    /** @var (\Closure(?string):void)|null */
+    private ?\Closure $applyOwnUsername;
     private ?PrivacyService $privacy=null;
     private ?BusinessService $business=null;
     private ?CatalogService $catalog=null;
@@ -70,8 +72,9 @@ final class Services
      * @param (callable(BinaryNode,string):array<array-key,array<string,mixed>>)|null $ingestChannelMessages
      * @param (callable():\MVO\History\ChannelStore)|null $channelStore
      * @param (callable(array<string,mixed>):string)|null $downloadChannelMedia
-     * @param (callable(BinaryNode,BinaryNode):void)|null $recordChannelPublication */
-    public function __construct(callable $query,callable $send,callable $credentials,?callable $sendMessage=null,?callable $appState=null,?callable $sendBroadcast=null,?callable $applyOwnPushName=null,?callable $sendBotPrompt=null,?callable $prepareNewsletter=null,?callable $uploadProductImage=null,?callable $uploadBusinessCover=null,?callable $statusStore=null,?callable $statusReceipt=null,?callable $statusDownload=null,?callable $ingestChannelMessages=null,?callable $channelStore=null,?callable $downloadChannelMedia=null,?callable $recordChannelPublication=null)
+     * @param (callable(BinaryNode,BinaryNode):void)|null $recordChannelPublication
+     * @param (callable(?string):void)|null $applyOwnUsername */
+    public function __construct(callable $query,callable $send,callable $credentials,?callable $sendMessage=null,?callable $appState=null,?callable $sendBroadcast=null,?callable $applyOwnPushName=null,?callable $sendBotPrompt=null,?callable $prepareNewsletter=null,?callable $uploadProductImage=null,?callable $uploadBusinessCover=null,?callable $statusStore=null,?callable $statusReceipt=null,?callable $statusDownload=null,?callable $ingestChannelMessages=null,?callable $channelStore=null,?callable $downloadChannelMedia=null,?callable $recordChannelPublication=null,private readonly ?UsernameSession $usernameSession=null,?callable $applyOwnUsername=null)
     {
         $this->transport=new ServiceTransport($query,$send,$credentials,$sendMessage);$this->mex=new MexService($this->transport);
         $this->appState=$appState === null ? null : \Closure::fromCallable($appState);$this->broadcastPublisher=$sendBroadcast === null ? null : \Closure::fromCallable($sendBroadcast);
@@ -83,13 +86,14 @@ final class Services
         $this->statusStore=$statusStore===null?null:\Closure::fromCallable($statusStore);$this->statusReceipt=$statusReceipt===null?null:\Closure::fromCallable($statusReceipt);$this->statusDownload=$statusDownload===null?null:\Closure::fromCallable($statusDownload);
         $this->ingestChannelMessages=$ingestChannelMessages===null?null:\Closure::fromCallable($ingestChannelMessages);$this->channelStore=$channelStore===null?null:\Closure::fromCallable($channelStore);$this->downloadChannelMedia=$downloadChannelMedia===null?null:\Closure::fromCallable($downloadChannelMedia);
         $this->recordChannelPublication=$recordChannelPublication===null?null:\Closure::fromCallable($recordChannelPublication);
+        $this->applyOwnUsername = $applyOwnUsername === null ? null : \Closure::fromCallable($applyOwnUsername);
     }
     public function presence(): PresenceService { return $this->presence ??= new PresenceService($this->transport); }
     public function configurePrivacyTokens(TrustedContactTokenService $service):void {$this->transport->configurePrivacyTokens($service);}
     public function configureIdentities(IdentityService $service):void {$this->transport->configureIdentities($service);}
     public function group(): GroupService { return $this->group ??= new GroupService($this->transport,$this->mex); }
     public function community(): CommunityService { return $this->community ??= new CommunityService($this->group(),$this->profile()); }
-    public function profile(): ProfileService { return $this->profile ??= new ProfileService($this->transport,$this->mex,$this->appState,$this->applyOwnPushName); }
+    public function profile(): ProfileService { return $this->profile ??= new ProfileService($this->transport,$this->mex,$this->appState,$this->applyOwnPushName,$this->usernameSession,$this->applyOwnUsername); }
     public function privacy(): PrivacyService { return $this->privacy ??= new PrivacyService($this->transport); }
     public function business(): BusinessService { return $this->business ??= new BusinessService($this->transport,$this->catalog(),$this->uploadBusinessCover); }
     public function catalog(): CatalogService { return $this->catalog ??= new CatalogService($this->transport,$this->uploadProductImage); }

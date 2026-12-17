@@ -52,7 +52,7 @@ $client->group()->setDescription($group['jid'], null, $group['descId']);
 
 ## Perfil, privacidade e Business
 
-`profile()` oferece foto (get/set/delete), About legado (get/set), perfis em lote, modo temporário padrão, status de texto moderno, usernames (consulta própria, disponibilidade, definir, excluir, chave de recuperação, resolução para LID) e resolução de telefones para LID. `setPushName` sincroniza a alteração por app-state e anuncia presença com o novo nome.
+`profile()` oferece foto, About legado, perfis em lote, modo temporário padrão, status de texto moderno, gestão de usernames e resolução de telefones para LID. `setPushName` sincroniza a alteração por app-state e anuncia presença com o novo nome.
 
 Fotos são bytes JPEG prontos; o serviço não recorta nem reencoda a imagem. `getProfilePicture`/`getStatus` aceitam opcionalmente o `<tctoken>` de privacidade conhecido pelo chamador. Sem um token válido o servidor pode ocultar dados do contato.
 
@@ -71,6 +71,22 @@ Privacidade: `getPrivacySettings`, `setPrivacySetting`, `getDisallowedList`, `se
 `business()` oferece `getBusinessProfile`, `editBusinessProfile`, `getVerifiedName(s)`, `updateCoverPhoto`, `bindCoverPhoto` e `deleteCoverPhoto`. `updateCoverPhoto()` carrega a imagem local ao PPS, valida os metadados e vincula a capa ao perfil; `bindCoverPhoto(id, timestamp, token)` permite vincular um upload já realizado. Horários aceitam `open_24h`, `specific_hours` e `appointment_only`; dias fechados devem ser omitidos. O servidor determina a autorização da conta Business.
 
 `catalog()` oferece consulta e CRUD de produtos, coleções e associação de produtos, recurso/reordenação de coleções, opções de carrinho, categorias e checkout/pedidos. `businessTools()` administra etiquetas, associações a conversas/mensagens, respostas rápidas e listas comerciais por app-state autenticado. As consultas dessas ferramentas leem a projeção local sincronizada. Veja os exemplos e as unidades de preço no [guia WhatsApp Business](BUSINESS.md).
+
+### Username da conta
+
+```php
+$profile = $client->profile();
+$info = $profile->getUsername(); // username, state, key
+$availability = $profile->checkUsernameAvailability('@minha.empresa');
+```
+
+Se quiser adotar o nome consultado, chame `setUsername('@minha.empresa')`. A biblioteca consulta se o nome atual está reservado e envia a alteração com o mesmo identificador de sessão usado pela consulta de disponibilidade. Use `removeUsername()` para excluir o nome, `setUsernameKey('AB12CD')` para definir a chave de contato e `removeUsernameKey()` para removê-la. Operações de escrita retornam um booleano conforme o resultado do servidor.
+
+`getUsername()` retorna o estado `ACTIVE`, `RESERVED` ou `null`. Uma resposta 404 indica uma conta sem username e retorna os três campos nulos. A leitura e as alterações confirmadas atualizam `accountInfo()['username']`. As interfaces `getOwnUsername()`, que usa o campo `pin`, e `deleteUsername()` continuam disponíveis. Chamadas sobrepostas na mesma conexão geram `LogicException`.
+
+`ProfileService::validateUsername()` recebe o nome sem `@` e retorna a primeira regra violada ou `null`. Para tirar o prefixo, use `normalizeUsername()`. Uma chave aceita quatro dígitos ou seis caracteres entre letras maiúsculas e dígitos. A validação de chave também se aplica à resolução de contatos.
+
+Recusas do WhatsApp chegam em `ServiceException::serverCode`. `UsernameErrorCode` identifica nome indisponível (`40601`), limite de alterações (`40602`), alteração bloqueada (`40603`) e limites de tentativas da chave (`42901` e `42902`). As operações foram validadas no simulador de protocolo. [Baileys #3183](https://github.com/WhiskeySockets/Baileys/pull/3183)
 
 ## Status e listas de transmissão
 

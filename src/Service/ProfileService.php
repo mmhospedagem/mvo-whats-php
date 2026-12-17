@@ -11,11 +11,18 @@ final class ProfileService
     private ?\Closure $appState;
     /** @var \Closure(string):void|null */
     private ?\Closure $applyName;
+    /** @var (\Closure(?string):void)|null */
+    private ?\Closure $applyUsername;
+    private ?UsernameSession $usernameSession;
+
     /** @param callable():AppStateService|null $appState
-     * @param callable(string):void|null $applyOwnPushName */
-    public function __construct(private readonly ServiceTransport $transport,private readonly MexService $mex,?callable $appState=null,?callable $applyOwnPushName=null)
+     * @param callable(string):void|null $applyOwnPushName
+     * @param (callable(?string):void)|null $applyOwnUsername */
+    public function __construct(private readonly ServiceTransport $transport,private readonly MexService $mex,?callable $appState=null,?callable $applyOwnPushName=null,?UsernameSession $usernameSession=null,?callable $applyOwnUsername=null)
     {
         $this->appState=$appState===null ? null : \Closure::fromCallable($appState);$this->applyName=$applyOwnPushName===null ? null : \Closure::fromCallable($applyOwnPushName);
+        $this->usernameSession = $usernameSession;
+        $this->applyUsername = $applyOwnUsername === null ? null : \Closure::fromCallable($applyOwnUsername);
     }
     public function setPushName(string $name): void
     {
@@ -97,7 +104,7 @@ final class ProfileService
         $business=$u->child('business');
         return ['status'=>'found','jid'=>(string)$jid,'username'=>$name,'isBusiness'=>$business !== null && $business->child('error') === null,'pnJid'=>$business?->attrs['pn_jid'] ?? null];
     }
-    /** Validate a username and optional four-digit contact key without network I/O.
+    /** Validate a username and optional contact key without network I/O.
      * @return array{username:string,key:?string} */
     public static function parseUsername(string $input):array
     {
@@ -106,15 +113,136 @@ final class ProfileService
         $username=self::username($input); self::key($key);
         return ['username'=>$username,'key'=>$key];
     }
-    /**
+    /** @return array{username:?string,state:'ACTIVE'|'RESERVED'|null,key:?string} */
+    public function getUsername(): array
+    {
+        $info = $this->getOwnUsername();
+        $state = $info['state'] ?? null;
+        $key = $info['pin'] ?? null;
+        return [
+            'username' => self::observedUsername($info),
+            'state' => in_array($state, ['ACTIVE', 'RESERVED'], true) ? $state : null,
+            'key' => is_string($key) && $key !== '' ? $key : null,
+        ];
+    }
+
+    /** Legacy response keeps the field name pin.
      * @return array<string,mixed> */
-    public function getOwnUsername(): array { try { $d=$this->mex->run('GetUsername'); } catch(ServiceException $e) { if ($e->serverCode !== '404') throw $e; $d=null; } return $d['xwa2_username_get']['username_info'] ?? ['username'=>null,'state'=>null,'pin'=>null]; }
-    public function setUsername(string $username,bool $reserved=false,string $sessionId=''): bool { $d=$this->mex->run('SetUsername',['input'=>self::username($username),'reserved'=>$reserved,'session_id'=>$sessionId,'source'=>'USER_INPUT']); return ($d['xwa2_username_set']['result'] ?? '') === 'SUCCESS'; }
-    public function deleteUsername(): bool { return ($this->mex->run('SetUsername')['xwa2_username_set']['result'] ?? '') === 'SUCCESS'; }
-    /**
-     * @return array<string,mixed> */
-    public function checkUsernameAvailability(string $username): array { $d=$this->mex->run('UsernameAvailability',['input'=>self::username($username)]); return ['available'=>($d['xwa2_username_check']['result'] ?? '') === 'SUCCESS','suggestions'=>$d['xwa2_username_check']['suggestions'] ?? []]; }
-    public function setUsernameKey(string $pin): bool { self::key($pin); return ($this->mex->run('SetUsernameKey',['pin'=>$pin])['xwa2_username_pin_set']['result'] ?? '') === 'SUCCESS'; }
+    public function getOwnUsername(): array
+    {
+        return $this->usernameSession()->run(function (): array {
+            $info = $this->fetchUsername();
+            $this->saveUsername(self::observedUsername($info));
+            return $info;
+        });
+    }
+
+    public function setUsername(string $username, ?bool $reserved = null, string $sessionId = ''): bool
+    {
+        $username = self::username($username);
+        $session = $this->usernameSession();
+        return $session->run(function () use ($username, $reserved, $sessionId, $session): bool {
+            $reserved ??= ($this->fetchUsername()['state'] ?? null) === 'RESERVED';
+            return $this->changeUsername($username, [
+                'input' => $username,
+                'reserved' => $reserved,
+                'session_id' => $sessionId === '' ? $session->id : $sessionId,
+                'source' => 'USER_INPUT',
+            ]);
+        });
+    }
+
+    public function deleteUsername(): bool { return $this->removeUsername(); }
+
+    public function removeUsername(): bool
+    {
+        return $this->usernameSession()->run(fn (): bool => $this->changeUsername(null, []));
+    }
+
+    /** @return array{available:bool,suggestions:list<string>} */
+    public function checkUsernameAvailability(string $username): array
+    {
+        $username = self::username($username);
+        $session = $this->usernameSession();
+        return $session->run(function () use ($username, $session): array {
+            $data = $this->mex->run('UsernameAvailability', [
+                'input' => $username,
+                'session_id' => $session->id,
+                'source' => 'USER_INPUT',
+            ]);
+            $result = $data['xwa2_username_check'] ?? [];
+            $suggestions = $result['suggestions'] ?? [];
+            if (!is_array($suggestions) || !array_is_list($suggestions)) throw new \UnexpectedValueException('Invalid username suggestions');
+            foreach ($suggestions as $suggestion) {
+                if (!is_string($suggestion)) throw new \UnexpectedValueException('Invalid username suggestion');
+            }
+            return ['available' => ($result['result'] ?? null) === 'SUCCESS', 'suggestions' => $suggestions];
+        });
+    }
+
+    public function setUsernameKey(string $pin): bool
+    {
+        self::key($pin);
+        return $this->changeUsernameKey(['pin' => $pin]);
+    }
+
+    public function removeUsernameKey(): bool { return $this->changeUsernameKey([]); }
+
+    /** @param array<string,mixed> $variables */
+    private function changeUsernameKey(array $variables): bool
+    {
+        return $this->usernameSession()->run(function () use ($variables): bool {
+            $data = $this->mex->run('SetUsernameKey', $variables);
+            return ($data['xwa2_username_pin_set']['result'] ?? null) === 'SUCCESS';
+        });
+    }
+
+    /** @param array<string,mixed> $variables */
+    private function changeUsername(?string $username, array $variables): bool
+    {
+        $data = $this->mex->run('SetUsername', $variables);
+        if (($data['xwa2_username_set']['result'] ?? null) !== 'SUCCESS') return false;
+        $this->saveUsername($username);
+        return true;
+    }
+
+    /** @return array<string,mixed> */
+    private function fetchUsername(): array
+    {
+        try {
+            $data = $this->mex->run('GetUsername');
+        } catch (ServiceException $error) {
+            if ($error->serverCode !== '404') throw $error;
+            $data = null;
+        }
+        if ($data !== null && !array_key_exists('xwa2_username_get', $data)) {
+            throw new \UnexpectedValueException('Username result is missing');
+        }
+        $result = $data['xwa2_username_get'] ?? null;
+        if ($result !== null && !is_array($result)) throw new \UnexpectedValueException('Invalid username response');
+        $info = $result['username_info'] ?? ['username'=>null,'state'=>null,'pin'=>null];
+        if (!is_array($info)) throw new \UnexpectedValueException('Invalid username information');
+        return $info;
+    }
+
+    /** @param array<string,mixed> $info */
+    private static function observedUsername(array $info): ?string
+    {
+        $username = $info['username'] ?? null;
+        if ($username !== null && !is_string($username)) throw new \UnexpectedValueException('Invalid username in server response');
+        $username = $username === null ? '' : self::normalizeUsername($username);
+        return $username === '' ? null : $username;
+    }
+
+    private function saveUsername(?string $username): void
+    {
+        if ($this->applyUsername !== null) ($this->applyUsername)($username);
+    }
+
+    private function usernameSession(): UsernameSession
+    {
+        return $this->usernameSession ??= new UsernameSession();
+    }
     public function getAboutStatus(string $jid): ?string { ServiceTransport::jid($jid); return $this->mex->run('FetchAboutStatus',['user'=>['user_id'=>explode('@',$jid)[0]]])['xwa2_users_updates_since'][0]['updates'][0]['text'] ?? null; }
     /**
      * @param list<string> $numbers
@@ -128,10 +256,41 @@ final class ProfileService
     private function batch(array $jids,array $tags): array { if ($jids === []) return []; return $this->transport->usync(array_map(static fn(string $t):BinaryNode=>new BinaryNode($t),$tags),ServiceTransport::users($jids,'user')); }
     private static function username(string $name): string
     {
-        $name=trim($name); if (str_starts_with($name,'@')) $name=substr($name,1); if (!preg_match('/^(?=.{3,35}$)(?=.*[a-zA-Z])[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)*$/D',$name)) throw new \InvalidArgumentException('Invalid username');
-        $lower=strtolower($name); if (str_starts_with($lower,'www.')) throw new \InvalidArgumentException('Invalid username prefix');
-        foreach(['.com','.org','.net','.int','.edu','.gov','.mil','.arpa','.html','.htm','.txt','.xml'] as $suffix) if (str_ends_with($lower,$suffix)) throw new \InvalidArgumentException('Invalid username suffix');
-        foreach(['whatsapp','instagram','facebook','oculus'] as $reserved) if (str_contains($lower,$reserved)) throw new \InvalidArgumentException('Reserved username'); return $name;
+        $name = self::normalizeUsername(trim($name));
+        $error = self::validateUsername($name);
+        if ($error !== null) throw new \InvalidArgumentException('Invalid username: '.$error);
+        return $name;
     }
-    private static function key(?string $key): void { if ($key !== null && !preg_match('/^[0-9]{4}$/D',$key)) throw new \InvalidArgumentException('Username key must contain four digits'); }
+
+    public static function normalizeUsername(string $username): string
+    {
+        return str_starts_with($username, '@') ? substr($username, 1) : $username;
+    }
+
+    public static function validateUsername(string $username): ?string
+    {
+        if (!preg_match('/^[a-zA-Z0-9_.]*$/D', $username)) return 'INVALID_CHARACTER';
+        if (strlen($username) < 3 || strlen($username) > 35) return 'INVALID_LENGTH';
+        if (!preg_match('/[a-zA-Z]/', $username)) return 'INVALID_NO_LETTERS';
+        if (str_starts_with($username, '.') || str_ends_with($username, '.') || str_contains($username, '..')) return 'INVALID_PERIODS';
+        $lower = strtolower($username);
+        if (str_starts_with($lower, 'www.')) return 'INVALID_WWW_PREFIX';
+        foreach (['.com','.org','.net','.int','.edu','.gov','.mil','.arpa','.html','.htm','.txt','.xml'] as $suffix) {
+            if (str_ends_with($lower, $suffix)) return 'INVALID_DOMAIN_SUFFIX';
+        }
+        foreach (['whatsapp','instagram','facebook','oculus'] as $reserved) {
+            if (str_contains($lower, $reserved)) return 'INVALID_WORD';
+        }
+        return null;
+    }
+
+    public static function isUsernameKey(string $key): bool
+    {
+        return preg_match('/^(?:[0-9]{4}|[A-Z0-9]{6})$/D', $key) === 1;
+    }
+
+    private static function key(?string $key): void
+    {
+        if ($key !== null && !self::isUsernameKey($key)) throw new \InvalidArgumentException('Username key must contain four digits or six uppercase letters and digits');
+    }
 }

@@ -77,6 +77,7 @@ final class WaClient
     private bool $noiseUnsupportedWarned=false;
     private bool $noiseCompanionWarned=false;
     private ?Services $services=null;
+    private ?\MVO\Service\UsernameSession $usernameSession = null;
     private ?AppStateService $appState=null;
     private ?SignalStore $stateStore=null;
     private ?MediaTransfer $mediaTransfer=null;
@@ -344,13 +345,14 @@ final class WaClient
         $phone=$jid!==null && in_array($jid->server,['s.whatsapp.net','hosted'],true) && preg_match('/^[1-9][0-9]{7,14}$/D',$jid->user)===1 ? $jid->user : null;
         $name=self::accountText($this->appStateData?->getSetting('SettingPushName')['name'] ?? null)
             ?? self::accountText($this->credentials['meDisplayName'] ?? null);
-        $username=null;
+        $usernameKnown = array_key_exists('meUsername', $this->credentials);
+        $username = self::accountText($this->credentials['meUsername'] ?? null);
         if ($this->stateStore!==null) {
             $history=new HistoryStore($this->stateStore);
             foreach (array_unique(array_filter([$jid?->canonical()->bare(),$lid?->canonical()->bare()])) as $ownJid) {
                 $contact=$history->getContact($ownJid);
                 $name ??= self::accountText($contact['pushName'] ?? null) ?? self::accountText($contact['displayName'] ?? null);
-                $username ??= self::accountText($contact['username'] ?? null);
+                if (!$usernameKnown) $username ??= self::accountText($contact['username'] ?? null);
             }
         }
         return ['jid'=>$jid?->canonical()->bare(),'deviceJid'=>$jid===null ? null : $deviceJid,'lid'=>$lid?->canonical()->bare(),
@@ -396,6 +398,13 @@ final class WaClient
             fn():\MVO\History\ChannelStore=>$this->connectionOperation($generation,static fn():\MVO\History\ChannelStore=>new \MVO\History\ChannelStore($store??throw new \LogicException('Channel store is not initialized'),$messages->history()->store)),
             fn(array $descriptor):string=>$this->connectionOperation($generation,static fn():string=>($media??throw new \LogicException('WhatsApp is not connected'))->downloadNewsletter($descriptor)),
             function(BinaryNode $post,BinaryNode $ack)use($generation,$inbox):void {$this->connectionOperation($generation,static function()use($inbox,$post,$ack):void{($inbox??throw new \LogicException('Channel inbox is not initialized'))->recordPublication($post,$ack);});},
+            $this->usernameSession ??= new \MVO\Service\UsernameSession(),
+            static function (?string $username) use ($credentials, $save): void {
+                $next = $credentials();
+                if (array_key_exists('meUsername', $next) && $next['meUsername'] === $username) return;
+                $next['meUsername'] = $username;
+                $save($next);
+            },
         );
         $services->configurePrivacyTokens($messages->privacyTokens());
         $services->configureGroupStatusPublishing(
@@ -1640,6 +1649,7 @@ final class WaClient
         // automatic reconnect in this client. Old facades cannot start new work.
         ++$this->businessFormsGeneration;$this->businessFormsService=null;$this->businessAgentService=null;
         $this->stateStore=null; $this->appState=null; $this->appStateData=null; $this->modernState=null; $this->channelScheduler=null; $this->messageScheduler=null; $this->historyFeaturesService=null; $this->galaxyResponseService=null; $this->publicationBatchService=null; $this->services=null; $this->mediaTransfer=null;
+        $this->usernameSession = null;
         $this->mobile=null; $this->mobileInitialized=false;
         $this->newsletterInbox=null;
         $this->abprops=null;$this->maintenancePending=false;

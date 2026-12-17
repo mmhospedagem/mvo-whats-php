@@ -54,6 +54,56 @@ final class MediaProcessor
             if (!$ok || !is_string($output)) throw new \RuntimeException('Cannot encode thumbnail'); return $output;
         } finally { unset($target,$source); }
     }
+
+    /** Fits a static image inside a square for the sticker pack tray, preview or sticker. */
+    public function stickerPackImage(string $bytes, string $format): string
+    {
+        $edge = match ($format) {
+            'png' => 96,
+            'jpeg' => 252,
+            'webp' => 512,
+            default => throw new \InvalidArgumentException('Invalid sticker pack image format'),
+        };
+        if (!extension_loaded('gd') || !function_exists('image'.$format)) {
+            throw new \LogicException('Sticker pack image conversion requires ext-gd with the requested encoder');
+        }
+        $size = @getimagesizefromstring($bytes);
+        if ($size === false || $size[0] < 1 || $size[1] < 1) throw new \InvalidArgumentException('Invalid sticker pack image');
+        if ($size[0] > intdiv(20000000, $size[1])) throw new \LengthException('Sticker pack image exceeds the pixel limit');
+        $image = @imagecreatefromstring($bytes);
+        if ($image === false) throw new \InvalidArgumentException('Sticker pack image could not be decoded');
+        $canvas = imagecreatetruecolor($edge, $edge);
+        if ($canvas === false) throw new \RuntimeException('Could not allocate sticker pack image');
+        if ($format === 'jpeg') {
+            $background = imagecolorallocate($canvas, 255, 255, 255);
+        } else {
+            imagealphablending($canvas, false);
+            imagesavealpha($canvas, true);
+            $background = imagecolorallocatealpha($canvas, 0, 0, 0, 127);
+        }
+        if ($background === false || !imagefill($canvas, 0, 0, $background)) {
+            throw new \RuntimeException('Could not fill sticker pack image');
+        }
+        $scale = $edge / max($size[0], $size[1]);
+        $width = max(1, (int) round($size[0] * $scale));
+        $height = max(1, (int) round($size[1] * $scale));
+        if (!imagecopyresampled($canvas, $image, intdiv($edge-$width, 2), intdiv($edge-$height, 2), 0, 0, $width, $height, $size[0], $size[1])) {
+            throw new \RuntimeException('Could not resize sticker pack image');
+        }
+        ob_start();
+        try {
+            $encoded = match ($format) {
+                'png' => imagepng($canvas),
+                'jpeg' => imagejpeg($canvas, null, 85),
+                'webp' => imagewebp($canvas, null, 80),
+            };
+            $output = ob_get_contents();
+        } finally {
+            ob_end_clean();
+        }
+        if (!$encoded || !is_string($output) || $output === '') throw new \RuntimeException('Could not encode sticker pack image');
+        return $output;
+    }
     public function normalizeVoice(string $bytes):string {
         if ($this->ffmpeg===null) throw new \LogicException('Configure the FFmpeg path to normalize voice notes');
         $path=self::source($bytes);
