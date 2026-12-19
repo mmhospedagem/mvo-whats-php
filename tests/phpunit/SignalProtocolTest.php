@@ -93,6 +93,25 @@ final class SignalProtocolTest extends TestCase
         self::assertNotNull($this->bobStore->getPreKey($this->bobPreKey['id']));
     }
 
+    public function testNonCanonicalBaseKeyLeavesTheSessionAndPreKeyUntouched(): void
+    {
+        $this->alice->ensureSession(self::BOB,$this->bundle());
+        $original = $this->alice->encrypt(self::BOB,'Original');
+        $parsed = SignalCodec::readPreKeyMessage($original['ciphertext']);
+        $nonCanonical = "\xed".str_repeat("\xff",30)."\x7f";
+        $modified = SignalCodec::writePreKeyMessage($parsed['registrationId'],$parsed['preKeyId'],$parsed['signedPreKeyId'],$nonCanonical,$parsed['identityKey'],$parsed['body']);
+
+        try {
+            $this->bob->decrypt(self::ALICE,'pkmsg',$modified);
+            self::fail('Accepted a non-canonical base key');
+        } catch (\MVO\Signal\SignalDecryptionException $error) {
+            self::assertSame(\MVO\Signal\SignalDecryptionException::INVALID_KEY,$error->retryReason);
+        }
+        self::assertNull($this->bobStore->getSession(self::ALICE));
+        self::assertNotNull($this->bobStore->getPreKey($this->bobPreKey['id']));
+        self::assertSame('Original',$this->bob->decrypt(self::ALICE,'pkmsg',$original['ciphertext']));
+    }
+
     public function testZeroRemoteRegistrationCompletesAuthenticatedHandshakeAndSurvivesRestart():void
     {
         $bundle=$this->bundle();$bundle['registrationId']=0;$this->alice->ensureSession(self::BOB,$bundle);

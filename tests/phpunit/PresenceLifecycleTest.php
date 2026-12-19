@@ -83,6 +83,18 @@ final class PresenceLifecycleTest extends TestCase
         $client->connect();$peer->incoming[]=new BinaryNode('success');$client->poll(0);
         self::assertTrue($client->isConnected());self::assertSame([],self::announcements($peer));
     }
+    public function testPushNameUpdatePreservesManualAvailability():void
+    {
+        $peer=new PresenceLifecyclePeer();$client=$this->client(fn()=>$peer,true);
+        $client->connect();$peer->incoming[]=new BinaryNode('success');$client->poll(0);
+        $client->chat()->importKeys([['keyId'=>'fixture-key','keyData'=>str_repeat('k',32),'timestamp'=>1]]);
+        $client->presence()->send('unavailable');
+        $client->profile()->setPushName('MVO updated');
+        self::assertSame(['type'=>'unavailable','name'=>'MVO updated'],end($peer->sent)->attrs);
+        $client->presence()->send();
+        $client->profile()->setPushName('MVO available');
+        self::assertSame(['type'=>'available','name'=>'MVO available'],end($peer->sent)->attrs);
+    }
     public function testStoppingBeforeSuccessOrDuringActivationPreventsOnlineAnnouncement():void
     {
         foreach(['success','active']as$phase){
@@ -185,7 +197,7 @@ final class PresenceLifecyclePeer implements NodeSession
         if($node->tag!=='iq')return;
         $attrs=['id'=>$node->attrs['id'],'type'=>'result'];$body=null;
         if(($node->attrs['xmlns']??'')==='passive'){$attrs['fixtureActive']='yes';if($this->rejectActive){$attrs['type']='error';$body=[new BinaryNode('error',['code'=>'503'])];}}
-        elseif(($node->attrs['xmlns']??'')==='w:sync:app:state')$body=[new BinaryNode('sync',[],array_map(static fn(BinaryNode $collection):BinaryNode=>new BinaryNode('collection',['name'=>$collection->attrs['name'],'version'=>$collection->attrs['version']]),$node->child('sync')->content))];
+        elseif(($node->attrs['xmlns']??'')==='w:sync:app:state')$body=[new BinaryNode('sync',[],array_map(static fn(BinaryNode $collection):BinaryNode=>new BinaryNode('collection',['name'=>$collection->attrs['name'],'version'=>(string)((int)$collection->attrs['version']+($collection->child('patch')===null?0:1))]),$node->child('sync')->content))];
         $this->incoming[]=new BinaryNode('iq',$attrs,$body);
     }
     public function receiveNode(float $timeoutSeconds=1):?BinaryNode{$next=array_shift($this->incoming);if($next instanceof \Throwable)throw $next;return $next;}

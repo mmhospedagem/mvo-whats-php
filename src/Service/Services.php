@@ -73,8 +73,9 @@ final class Services
      * @param (callable():\MVO\History\ChannelStore)|null $channelStore
      * @param (callable(array<string,mixed>):string)|null $downloadChannelMedia
      * @param (callable(BinaryNode,BinaryNode):void)|null $recordChannelPublication
-     * @param (callable(?string):void)|null $applyOwnUsername */
-    public function __construct(callable $query,callable $send,callable $credentials,?callable $sendMessage=null,?callable $appState=null,?callable $sendBroadcast=null,?callable $applyOwnPushName=null,?callable $sendBotPrompt=null,?callable $prepareNewsletter=null,?callable $uploadProductImage=null,?callable $uploadBusinessCover=null,?callable $statusStore=null,?callable $statusReceipt=null,?callable $statusDownload=null,?callable $ingestChannelMessages=null,?callable $channelStore=null,?callable $downloadChannelMedia=null,?callable $recordChannelPublication=null,private readonly ?UsernameSession $usernameSession=null,?callable $applyOwnUsername=null)
+     * @param (callable(?string):void)|null $applyOwnUsername
+     * @param (\Closure():bool)|null $ownPresenceAvailable */
+    public function __construct(callable $query,callable $send,callable $credentials,?callable $sendMessage=null,?callable $appState=null,?callable $sendBroadcast=null,?callable $applyOwnPushName=null,?callable $sendBotPrompt=null,?callable $prepareNewsletter=null,?callable $uploadProductImage=null,?callable $uploadBusinessCover=null,?callable $statusStore=null,?callable $statusReceipt=null,?callable $statusDownload=null,?callable $ingestChannelMessages=null,?callable $channelStore=null,?callable $downloadChannelMedia=null,?callable $recordChannelPublication=null,private readonly ?UsernameSession $usernameSession=null,?callable $applyOwnUsername=null,private readonly ?\Closure $ownPresenceAvailable=null)
     {
         $this->transport=new ServiceTransport($query,$send,$credentials,$sendMessage);$this->mex=new MexService($this->transport);
         $this->appState=$appState === null ? null : \Closure::fromCallable($appState);$this->broadcastPublisher=$sendBroadcast === null ? null : \Closure::fromCallable($sendBroadcast);
@@ -93,7 +94,7 @@ final class Services
     public function configureIdentities(IdentityService $service):void {$this->transport->configureIdentities($service);}
     public function group(): GroupService { return $this->group ??= new GroupService($this->transport,$this->mex); }
     public function community(): CommunityService { return $this->community ??= new CommunityService($this->group(),$this->profile()); }
-    public function profile(): ProfileService { return $this->profile ??= new ProfileService($this->transport,$this->mex,$this->appState,$this->applyOwnPushName,$this->usernameSession,$this->applyOwnUsername); }
+    public function profile(): ProfileService { return $this->profile ??= new ProfileService($this->transport,$this->mex,$this->appState,$this->applyOwnPushName,$this->usernameSession,$this->applyOwnUsername,$this->ownPresenceAvailable); }
     public function privacy(): PrivacyService { return $this->privacy ??= new PrivacyService($this->transport); }
     public function business(): BusinessService { return $this->business ??= new BusinessService($this->transport,$this->catalog(),$this->uploadBusinessCover); }
     public function catalog(): CatalogService { return $this->catalog ??= new CatalogService($this->transport,$this->uploadProductImage); }

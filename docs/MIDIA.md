@@ -268,7 +268,7 @@ FFmpeg/ffprobe são opcionais e precisam existir no caminho configurado. O Compo
 
 ## Mídia pública de canais
 
-`newsletter()->send($jid, ['type'=>'image', 'media'=>['path'=>$path]])` faz upload plaintext no endpoint próprio de canais. PTV e packs de figurinhas também usam esses endpoints; packs contêm ZIP/tray icon e não herdam a chave/thumbnail cifrada de conversas. `downloadNewsletterMedia($message, $destination)` verifica o SHA-256 do arquivo público antes de gravar. Mídia cifrada de chats não pode ser reutilizada como descritor de canal.
+`newsletter()->send($jid, ['type'=>'image', 'media'=>['path'=>$path]])` faz upload sem criptografia no endpoint próprio de canais. PTV e packs de figurinhas também usam esses endpoints. `uploadNewsletterMedia(['path'=>$path], 'image')` publica só o arquivo e retorna `url`, `directPath`, `fileSha256` e `fileLength`. Use `newsletter()->send()` para publicar a mensagem no canal. `downloadNewsletterMedia($message, $destination)` prefere o `directPath` do canal quando disponível e verifica o SHA-256 do arquivo antes de gravar.
 
 Para arquivos diretos expirados, veja [RECUPERACAO-MIDIA.md](RECUPERACAO-MIDIA.md): eventos com ID/chat permitem solicitar novo directPath ao primário e repetir o download uma vez, preservando a verificação dos hashes originais.
 

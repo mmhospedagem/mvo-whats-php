@@ -40,14 +40,35 @@ final class PassiveTasksService
         ServiceTransport::assertResult($response,'signal.digest');$d=$response->child('digest') ?? throw new \UnexpectedValueException('Missing Signal digest');$s=$d->child('skey');$ids=[];
         $registration=self::bytes($d->child('registration'),4);$type=self::bytes($d->child('type'),1);$identity=self::bytes($d->child('identity'),32);$id=self::bytes($s?->child('id'),3);$public=self::bytes($s?->child('value'),32);$signature=self::bytes($s?->child('signature'),64);
         $list=$d->child('list') ?? throw new \UnexpectedValueException('Missing digest prekey list');foreach(ServiceTransport::children($list) as $key){if(count($ids)>=1000)throw new \LengthException('Digest prekey limit');$ids[]=self::uint(self::bytes($key,3));}
-        $hash=$d->child('hash')?->content;if(!is_string($hash)||strlen($hash)<1||strlen($hash)>20)throw new \UnexpectedValueException('Invalid Signal digest hash length');$count=count($ids);
+        $hash=$d->child('hash')?->content;if(!is_string($hash)||!in_array(strlen($hash),[20,32],true))throw new \UnexpectedValueException('Invalid Signal digest hash length');$count=count($ids);
         if($type!=="\x05")return self::result('unsupported_key_bundle_type',$count,false);$credentials=($this->credentials)();$local=$credentials['signedPreKey'] ?? null;$pair=$credentials['identityKeyPair'] ?? null;
         if(!is_array($local)||!is_array($pair))return self::result('missing_local_state',$count,false);
         if(($credentials['registrationId'] ?? null)!==self::uint($registration))return self::result('registration_mismatch',$count,true);
         if(!hash_equals(SignalState::rawPublicKey($pair['public']),$identity))return self::result('identity_mismatch',$count,true);
         if(($local['id'] ?? null)!==self::uint($id)||!hash_equals(SignalState::rawPublicKey($local['public']),$public)||!hash_equals($local['signature'],$signature))return self::result('signed_prekey_mismatch',$count,true);
+        sort($ids,SORT_NUMERIC);
         $input=$identity.$public.$signature;foreach($ids as $keyId){$key=$keyId===0 ? null : $this->store->getPreKey($keyId);if($key===null)return self::result('missing_local_prekey',$count,true);$input.=SignalState::rawPublicKey($key['public']);}
-        if(!hash_equals(substr(hash('sha1',$input,true),0,strlen($hash)),$hash))return self::result('hash_mismatch',$count,true);return self::result('ok',$count,false);
+        $algorithm='sha1';
+        if(strlen($hash)===32){
+            $algorithm='sha256';$pqIds=[];
+            $lastResort=$d->child('pq_last_resort_key')?->child('id');
+            if($lastResort!==null){
+                $key=$this->store->getKyberPreKey(self::uint(self::bytes($lastResort,3)));
+                if($key===null)return self::result('missing_local_prekey',$count,true);
+                $input.=$key['public'].$key['signature'];
+            }
+            foreach(ServiceTransport::children($d->child('pq_list'))as $node){
+                if(count($pqIds)>=10000)throw new \LengthException('Digest PQ prekey limit');
+                $pqIds[]=self::uint(self::bytes($node,3));
+            }
+            sort($pqIds,SORT_NUMERIC);
+            foreach($pqIds as $keyId){
+                $key=$this->store->getKyberPreKey($keyId);
+                if($key===null)return self::result('missing_local_prekey',$count,true);
+                $input.=$key['public'];
+            }
+        }
+        if(!hash_equals(hash($algorithm,$input,true),$hash))return self::result('hash_mismatch',$count,true);return self::result('ok',$count,false);
     }
     /** @return array{valid:bool,shouldReupload:bool,reason:string,preKeyCount:int} */
     public function validateAndRecover():array

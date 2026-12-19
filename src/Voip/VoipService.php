@@ -120,7 +120,17 @@ final class VoipService
         if($call['group'])$children[]=new BinaryNode('encopt',['keygen'=>'2']);
         // Arm acceptance before yielding to a query: peer announcements may arrive inside it.
         $this->calls[$id]['state']='connecting';$this->calls[$id]['acceptedAt']=$this->now();if($call['video'])$this->holdVideo($id,'born-video');
-        $this->queueTransport($id,$call['peerJid'],'1','1');$this->drainSignals();try{$ack=$this->submit($this->stanza($call['group']?$id.'@call':$call['peerJid'],'accept',$id,$call['callCreator'],[],$children));}catch(\Throwable $error){$this->end($id,'accept_failed');throw $error;}if($this->calls[$id]['state']==='ended')return;$this->applySettings($id,$ack);$relays=RelayDescriptor::parse($ack);if($relays!==[])$this->relays[$id]=$relays;$this->rememberParticipants($id,$ack);$this->applyPendingKeys($id);if($call['group']){$this->heartbeatDue[$id]=$this->now();if(isset($call['rekeyTransactionRequested']))$this->queueRekey($id,$call['rekeyTransactionRequested']);}$this->state($id);
+        $this->queueTransport($id,$call['peerJid'],'1','1');
+        $this->drainSignals();
+        if (($this->calls[$id]['state']??'ended')==='ended') return;
+        try {
+            $ack=$this->submit($this->stanza($call['group']?$id.'@call':$call['peerJid'],'accept',$id,$call['callCreator'],[],$children));
+        } catch (\Throwable $error) {
+            if ($this->hasEnded($id)) return;
+            $this->end($id,'accept_failed');throw $error;
+        }
+        if ($this->hasEnded($id)) return;
+        $this->applySettings($id,$ack);$relays=RelayDescriptor::parse($ack);if($relays!==[])$this->relays[$id]=$relays;$this->rememberParticipants($id,$ack);$this->applyPendingKeys($id);if($call['group']){$this->heartbeatDue[$id]=$this->now();if(isset($call['rekeyTransactionRequested']))$this->queueRekey($id,$call['rekeyTransactionRequested']);}$this->state($id);
     }
     public function reject(string $id):void { $call=$this->requireCall($id);if($call['direction']!=='incoming' || $call['state']!=='ringing')throw new \LogicException('Call is not ringing');$this->submit($this->stanza($call['group']?$id.'@call':$call['peerJid'],'reject',$id,$call['callCreator'],$call['group']?['count'=>'0']:[]));$this->end($id,'rejected'); }
     public function terminate(string $id,string $reason='user_ended'):void {
@@ -256,7 +266,12 @@ final class VoipService
         if($call['state']==='ended')return true;
         $this->applySettings($id,$node);
         if($inner->tag==='accept' && !$call['group'] && $call['direction']==='outgoing' && in_array($call['state'],['offering','offered','ringing'],true)) {
-            if($inner->child('enc')!==null){$peerKey=$this->decryptKey($inner,$from);if($peerKey===null){($this->emit)('voip_error',['callId'=>$id,'operation'=>'accept','error'=>'Peer sending key could not be authenticated']);return true;}$this->peerKeys[$id]=$peerKey;}
+            if($inner->child('enc')!==null){
+                $peerKey=$this->decryptKey($inner,$from);
+                if(!in_array($this->calls[$id]['state']??null,['offering','offered','ringing'],true))return true;
+                if($peerKey===null){($this->emit)('voip_error',['callId'=>$id,'operation'=>'accept','error'=>'Peer sending key could not be authenticated']);return true;}
+                $this->peerKeys[$id]=$peerKey;
+            }
             $answer=$from;foreach(is_array($inner->content)?$inner->content:[] as $relay)if($relay->tag==='relay')foreach(is_array($relay->content)?$relay->content:[] as $participant)if($participant->tag==='participant' && isset($participant->attrs['jid']) && self::sameUser($participant->attrs['jid'],$call['peerJid'])){$answer=$participant->attrs['jid'];if(isset($participant->attrs['pid']) && ctype_digit($participant->attrs['pid']))foreach($this->relays[$id]??[] as $index=>$descriptor)$this->relays[$id][$index]['peerPid']=(int)$participant->attrs['pid'];break 2;}
             $this->calls[$id]['peerJid']=$answer;$this->calls[$id]['state']='connecting';$this->calls[$id]['acceptedAt']=$this->now();
             if($call['video'])$this->holdVideo($id,'born-video');
@@ -329,6 +344,8 @@ final class VoipService
      *
      * @param list<BinaryNode>|null $children */
     private function stanza(string $to,string $tag,string $id,string $creator,array $attrs=[],?array $children=null):BinaryNode { return new BinaryNode('call',['to'=>$to,'id'=>strtoupper(bin2hex(random_bytes(16)))],[new BinaryNode($tag,['call-id'=>$id,'call-creator'=>$creator,...$attrs],$children)]); }
+    private function hasEnded(string $id):bool { return ($this->calls[$id]['state']??'ended')==='ended'; }
+    /** @phpstan-impure The transport processes incoming call stanzas while waiting for the ACK. */
     private function submit(BinaryNode $node):BinaryNode { $ack=($this->query)($node,30.0);if($ack->tag!=='ack' || ($ack->attrs['class']??'')!=='call' || ($ack->attrs['id']??'')!==$node->attrs['id'] || isset($ack->attrs['error']) || $ack->child('error')!==null)throw new \RuntimeException('Call signaling was not acknowledged');return $ack; }
     private function decryptKey(BinaryNode $offer,string $sender):?string
     {

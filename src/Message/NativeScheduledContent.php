@@ -15,6 +15,8 @@ final class NativeScheduledContent
         if($sendAt<$now+$minDelay||$sendAt>$now+1209600)throw new \InvalidArgumentException('Native sendAt must be Unix seconds, 10 minutes to 14 days ahead');
         $jid=Jid::recipient($to)->canonical();
         if(!in_array($jid->server,['s.whatsapp.net','lid','g.us'],true)||$jid->device!==0)throw new \InvalidArgumentException('Native scheduling supports individual chats and groups only');
+        if($jid->bare()==='13135550002@s.whatsapp.net')throw new \InvalidArgumentException('Native scheduling is unavailable for Meta AI');
+        if(($content['viewOnce']??false)===true)throw new \InvalidArgumentException('View-once content cannot be scheduled');
         if(!in_array($content['type']??null,['text','image','video'],true))throw new \InvalidArgumentException('Native scheduling supports text, image and video only');
         MessagePublicationScheduler::validate($jid->bare(),$content,$sendAt,$now);
     }

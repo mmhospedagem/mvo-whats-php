@@ -65,7 +65,7 @@ final class NativeMessageSchedulerTest extends TestCase
     {
         $base=['type'=>'text','text'=>'x'];
         yield 'too soon'=>[self::TO,$base,599];yield 'milliseconds'=>[self::TO,$base,1796300000000];yield 'too late'=>[self::TO,$base,1209601];
-        foreach(['status@broadcast','123@newsletter','1@bot','1:3@s.whatsapp.net']as$to)yield $to=>[$to,$base,3600];
+        foreach(['status@broadcast','123@newsletter','1@bot','13135550002@s.whatsapp.net','1:3@s.whatsapp.net']as$to)yield $to=>[$to,$base,3600];
         foreach(['poll','audio','sticker','raw','revoke']as$type)yield $type=>[self::TO,['type'=>$type],3600];
         yield 'view once'=>[self::TO,$base+['viewOnce'=>true],3600];yield 'edit'=>[self::TO,$base+['edit'=>[]],3600];
     }

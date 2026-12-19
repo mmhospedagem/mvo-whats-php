@@ -32,6 +32,29 @@ final class VoipSignalingTest extends TestCase
         $state=new GroupCallState('GROUP');$state->applyRoster(self::info(1),'GROUP@call','111:1@lid');$peer=new GroupMediaSession('GROUP','111:1@lid',$state);$peer->rotateKey($this->callKeys['222:1@lid'],1);$b->groupMedia('GROUP')->handleDatagram($peer->protectPayload('opus',160));self::assertSame([],$this->tagged('222:1@lid','mute_v2'));$b->tick(false);self::assertCount(1,$this->tagged('222:1@lid','mute_v2'));self::assertSame('0',$this->tagged('222:1@lid','mute_v2')[0]->child('mute_v2')->attrs['mute-state']);$b->tick(false);self::assertCount(1,$this->tagged('222:1@lid','mute_v2'));$this->now+=10;$b->tick(false);self::assertCount(2,$this->tagged('222:1@lid','heartbeat'));
         $b->setHandRaised('GROUP',true);$this->incoming($b,new BinaryNode('call',['from'=>'GROUP@call','id'=>'ARRIVED'],[new BinaryNode('group_update',['call-id'=>'GROUP','call-creator'=>'111:1@lid'],[self::info(2,['111:1@lid','222:1@lid','333:1@lid'])])]));$b->tick(false);self::assertCount(2,$this->tagged('222:1@lid','mute_v2'));self::assertCount(1,$this->tagged('222:1@lid','user_action'));$b->leave('GROUP');$this->now+=20;$b->tick(false);self::assertCount(2,$this->tagged('222:1@lid','heartbeat'));self::assertSame('ended',$b->getCall('GROUP')['state']);
     }
+    public function testRemoteEndDuringTransportPreventsAccept():void
+    {
+        $service=null;$queries=[];
+        $plain=MessageCodec::pad(SchemaCodec::encode('Message',['call'=>['callKey'=>str_repeat('k',32)]]));
+        $service=new VoipService(static fn():array=>['meLid'=>'222:1@lid'],
+            static function(BinaryNode $node)use(&$queries):BinaryNode{$queries[]=$node;return new BinaryNode('ack',['class'=>'call','id'=>$node->attrs['id']]);},
+            static function(BinaryNode $node)use(&$service):void{
+                if($node->child('transport')===null)return;
+                $service->handleNode(new BinaryNode('call',['from'=>'111:1@lid','id'=>'EARLY_END'],[
+                    new BinaryNode('terminate',['call-id'=>'EARLY','call-creator'=>'111:1@lid','reason'=>'remote_ended']),
+                ]));
+            },
+            static fn():array=>['111:1@lid'],static fn():array=>throw new \LogicException('No key distribution'),
+            static fn():string=>$plain,static function():void{});
+        $service->handleNode(new BinaryNode('call',['from'=>'111:1@lid','id'=>'OFFER'],[
+            new BinaryNode('offer',['call-id'=>'EARLY','call-creator'=>'111:1@lid'],[new BinaryNode('enc',['type'=>'msg'],'key')]),
+        ]));
+        $service->accept('EARLY');
+        self::assertSame('ended',$service->getCall('EARLY')['state']);
+        self::assertSame('remote_ended',$service->getCall('EARLY')['endReason']);
+        self::assertSame([],$queries);
+        $service->close();
+    }
     public function testSignalRetryUsesSameIdAndStopsAfterThreeFailures():void
     {
         $service=$this->service('111:1@lid');$service->offer('222@lid');$this->failures['preaccept']=-1;$service->tick(false);$service->tick(false);self::assertCount(1,$this->attempts['111:1@lid']);$this->now+=0.5;$service->tick(false);$this->now+=1;$service->tick(false);$this->now+=10;$service->tick(false);self::assertCount(3,$this->attempts['111:1@lid']);self::assertCount(1,array_unique(array_map(static fn($node)=>$node->attrs['id'],$this->attempts['111:1@lid'])));$errors=array_values(array_filter($this->events['111:1@lid'],static fn($event)=>$event['event']==='voip_error'));self::assertFalse($errors[2]['data']['retrying']);self::assertSame([],$this->sent['111:1@lid']??[]);

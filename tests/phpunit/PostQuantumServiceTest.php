@@ -38,14 +38,25 @@ final class PostQuantumServiceTest extends TestCase
         $p->tick();$p->tick();self::assertSame([2,2,2,1],array_map(static fn(BinaryNode $n):int=>count($n->child('pq_list')->content),$this->nodes));$p->tick();self::assertCount(4,$this->nodes);
         $p->invalidateAfterClassicUpload();self::assertFalse($this->store->pqMigrated());$p->tick();self::assertCount(5,$this->nodes);self::assertNotNull($this->nodes[4]->child('pq_last_resort_key'));
     }
-    public function testUnknownUploadRetainsKeysAndUsesFreshIdsAfterBackoff():void
+    public function testUnknownUploadRetainsAndRetriesTheSameKeysAfterBackoff():void
     {
-        $p=$this->service(function(BinaryNode $node):never{$this->nodes[]=$node;$this->assertPrivateCounterparts($node);throw new \RuntimeException('test lost acknowledgement');});$p->tick();self::assertFalse($this->store->pqMigrated());self::assertNotNull($this->store->getKyberPreKey(1));$p->tick();self::assertCount(1,$this->nodes);$this->now+=61;$p->tick();self::assertCount(2,$this->nodes);self::assertNotSame($this->nodes[0]->child('pq_list')->content[0]->child('id')->content,$this->nodes[1]->child('pq_list')->content[0]->child('id')->content);self::assertNotNull($this->store->getKyberPreKey(1));
+        $query=function(BinaryNode $node):BinaryNode{
+            $this->nodes[]=$node;$this->assertPrivateCounterparts($node);
+            if(count($this->nodes)===1)throw new \RuntimeException('test lost acknowledgement');
+            if(count($this->nodes)===2)return new BinaryNode('iq',['type'=>'error'],[new BinaryNode('error',['code'=>'500'])]);
+            return new BinaryNode('iq',['type'=>'result']);
+        };
+        $p=$this->service($query);
+        $p->tick();self::assertFalse($this->store->pqMigrated());self::assertNotNull($this->store->getKyberPreKey(1));
+        $p->tick();self::assertCount(1,$this->nodes);
+        $this->now+=2;$p->tick();self::assertCount(2,$this->nodes);self::assertFalse($this->store->pqMigrated());
+        $this->now+=4;$this->service($query)->tick();self::assertCount(3,$this->nodes);self::assertTrue($this->store->pqMigrated());
+        self::assertEquals($this->nodes[0],$this->nodes[1]);self::assertEquals($this->nodes[0],$this->nodes[2]);
         self::assertStringNotContainsString('test lost acknowledgement',json_encode($this->events));
     }
     public function testRejectedUploadCleansNewKeysAndNeverMarksMigrated():void
     {
-        $p=$this->service(function(BinaryNode $node):BinaryNode{$this->nodes[]=$node;$this->assertPrivateCounterparts($node);return new BinaryNode('iq',['type'=>'error'],[new BinaryNode('error',['code'=>'500'])]);});$p->tick();self::assertNull($this->store->getKyberPreKey(1));self::assertNull($this->store->latestKyberLastResortKey());self::assertFalse($this->store->pqMigrated());
+        $p=$this->service(function(BinaryNode $node):BinaryNode{$this->nodes[]=$node;$this->assertPrivateCounterparts($node);return new BinaryNode('iq',['type'=>'error'],[new BinaryNode('error',['code'=>'400'])]);});$p->tick();self::assertNull($this->store->getKyberPreKey(1));self::assertNull($this->store->latestKyberLastResortKey());self::assertFalse($this->store->pqMigrated());
     }
     public function testReentrantInvalidationCannotRestoreTheMigratedFlag():void
     {

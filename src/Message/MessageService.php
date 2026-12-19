@@ -557,6 +557,7 @@ final class MessageService
             function(string $to):string{return $this->operation(function()use($to):string{
                 $recipient=Jid::recipient($this->resolveInputRecipient($to))->canonical();$credentials=($this->getCredentials)();
                 if(($credentials['registered']??false)!==true)throw new \LogicException('Pair the account before scheduling messages');
+                if(in_array(Jid::parse($credentials['meJid'])->server,['hosted','hosted.lid'],true)||in_array($credentials['advAccountType']??null,[1,'HOSTED','hosted'],true))throw new \LogicException('Native scheduling is unavailable for a hosted account');
                 return $recipient->server==='g.us'?$recipient->bare():$this->resolveRecipient($recipient,$credentials)['to'];
             });},$guard,$clock,fn(array $record)=>($this->emit)('native_message_schedule',$record));
     }

@@ -17,8 +17,9 @@ final class ProfileService
 
     /** @param callable():AppStateService|null $appState
      * @param callable(string):void|null $applyOwnPushName
-     * @param (callable(?string):void)|null $applyOwnUsername */
-    public function __construct(private readonly ServiceTransport $transport,private readonly MexService $mex,?callable $appState=null,?callable $applyOwnPushName=null,?UsernameSession $usernameSession=null,?callable $applyOwnUsername=null)
+     * @param (callable(?string):void)|null $applyOwnUsername
+     * @param (\Closure():bool)|null $ownPresenceAvailable */
+    public function __construct(private readonly ServiceTransport $transport,private readonly MexService $mex,?callable $appState=null,?callable $applyOwnPushName=null,?UsernameSession $usernameSession=null,?callable $applyOwnUsername=null,private readonly ?\Closure $ownPresenceAvailable=null)
     {
         $this->appState=$appState===null ? null : \Closure::fromCallable($appState);$this->applyName=$applyOwnPushName===null ? null : \Closure::fromCallable($applyOwnPushName);
         $this->usernameSession = $usernameSession;
@@ -29,7 +30,8 @@ final class ProfileService
         $app=($this->appState ?? throw new \LogicException('App-state is not configured'))();
         $app->setPushName($name);
         if ($this->applyName !== null) ($this->applyName)($name);
-        $this->transport->send(new BinaryNode('presence',['type'=>'available','name'=>$name]));
+        $available = ($this->ownPresenceAvailable)?->__invoke() ?? true;
+        $this->transport->send(new BinaryNode('presence',['type'=>$available?'available':'unavailable','name'=>$name]));
     }
     /**
      * @return array<string,string> */

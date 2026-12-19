@@ -29,4 +29,15 @@ final class NewsletterMediaTest extends TestCase {
         try { $descriptor['fileSha256']=str_repeat('x',32); try { $transfer->downloadNewsletter($descriptor,$path); self::fail(); } catch(\UnexpectedValueException) { self::assertSame('original',file_get_contents($path)); } }
         finally { unlink($path); }
     }
+    public function testForwardedStickerDownloadsItsPlaintextPathBeforeTheEncryptedUrl():void
+    {
+        $urls=[];
+        $transfer=new MediaTransfer(static fn()=>throw new \LogicException(),static function(array $request)use(&$urls):array{
+            $urls[]=$request['url'];
+            return ['status'=>200,'body'=>'public sticker'];
+        });
+        $descriptor=['url'=>'https://mmg.whatsapp.net/encrypted-source','directPath'=>'/public-forward','fileSha256'=>hash('sha256','public sticker',true)];
+        self::assertSame('public sticker',$transfer->downloadNewsletter($descriptor));
+        self::assertSame(['https://mmg.whatsapp.net/public-forward'],$urls);
+    }
 }

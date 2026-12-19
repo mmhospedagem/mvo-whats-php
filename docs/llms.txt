@@ -1,5 +1,7 @@
 # MVO Whats PHP
 
+Mídia de canais: `WaClient::uploadNewsletterMedia($source, $type)` envia um arquivo ao CDN público após conectar e retorna `url`, `directPath`, `fileSha256` e `fileLength`. Para publicar a mensagem, use `newsletter()->send()`. O download usa o `directPath` do canal quando informado e valida o SHA-256. Consulte `docs/MIDIA.md`.
+
 Pacotes de figurinhas aceitam capa única, WebP estático ou animado e conversão de imagens estáticas com GD. A preparação gera ícone PNG e miniatura JPEG, com até 60 figurinhas. Consulte docs/MIDIA.md. O perfil oferece getUsername, checkUsernameAvailability, setUsername, removeUsername, setUsernameKey e removeUsernameKey. O username confirmado aparece em accountInfo e as chaves aceitam quatro dígitos ou seis caracteres alfanuméricos maiúsculos. Consulte docs/SERVICOS.md.
 
 Cobranças nativas (15/12/2026): review_and_pay e payment_info usam biz/interactive(type=native_flow,v=1)/native_flow(name=order_details ou payment_info), no lugar de biz.native_flow_name abreviado. Corpo, valores, PDF, JSON e messageVersion são preservados; fanout Signal e retry durável têm testes locais. Aceitação pelo servidor e exibição no aparelho remetente não comprovam renderização no iPhone destinatário. Veja docs/COMPATIBILIDADE-BOTOES.md.

@@ -77,13 +77,32 @@ final class CoreCoordinatorTest extends TestCase
     /** @param list<int> $ids */
     private function digest(array $ids=[],?string $hashOverride=null):BinaryNode
     {
-        $signed=$this->credentials['signedPreKey'];$identity=$this->credentials['identityKeyPair']['public'];$hash=$identity.$signed['public'].$signed['signature'];foreach($ids as $id)$hash.=substr($this->store->getPreKey($id)['public'],1);
+        $signed=$this->credentials['signedPreKey'];$identity=$this->credentials['identityKeyPair']['public'];$hash=$identity.$signed['public'].$signed['signature'];$sorted=$ids;sort($sorted,SORT_NUMERIC);foreach($sorted as $id)$hash.=substr($this->store->getPreKey($id)['public'],1);
         return new BinaryNode('iq',['type'=>'result'],[new BinaryNode('digest',[],[new BinaryNode('registration',[],pack('N',$this->credentials['registrationId'])),new BinaryNode('type',[],"\x05"),new BinaryNode('identity',[],$identity),new BinaryNode('skey',[],[new BinaryNode('id',[],substr(pack('N',$signed['id']),1)),new BinaryNode('value',[],$signed['public']),new BinaryNode('signature',[],$signed['signature'])]),new BinaryNode('list',[],array_map(static fn(int $id):BinaryNode=>new BinaryNode('id',[],substr(pack('N',$id),1)),$ids)),new BinaryNode('hash',[],$hashOverride ?? hash('sha1',$hash,true))])]);
     }
-    public function testDigestUsesServerOrderAndRejectsDrift():void
+    public function testDigestUsesAscendingKeyIdsAndRejectsDrift():void
     {
         $keys=$this->store->generatePreKeys(2);$response=$this->digest([$keys[1]['id'],$keys[0]['id']]);$queries=[];$service=$this->passive(function(BinaryNode $n,float $t)use(&$queries,&$response):BinaryNode{$queries[]=$n;return $response;});self::assertSame(['valid'=>true,'shouldReupload'=>false,'reason'=>'ok','preKeyCount'=>2],$service->validateDigest());self::assertSame('encrypt',$queries[0]->attrs['xmlns']);self::assertNotNull($queries[0]->child('digest'));
         $response=$this->digest([$keys[0]['id']],str_repeat('x',20));self::assertSame('hash_mismatch',$service->validateDigest()['reason']);$response=$this->digest([$keys[0]['id']]);$this->store->consumePreKey($keys[0]['id']);self::assertSame('missing_local_prekey',$service->validateDigest()['reason']);
+    }
+    public function testDigestIncludesLastResortAndSortedPostQuantumKeys():void
+    {
+        $keyId=static fn(int $id):BinaryNode=>new BinaryNode('id',[],substr(pack('N',$id),1));
+        $data=[];
+        foreach([7,9,11] as $id){
+            $data[$id]=['id'=>$id,'public'=>str_repeat(chr($id),1568),'private'=>'fixture','signature'=>str_repeat(chr($id),64),'lastResort'=>$id===7];
+            $this->store->putKyberPreKey($data[$id]);
+        }
+        $signed=$this->credentials['signedPreKey'];
+        $hash=hash('sha256',$this->credentials['identityKeyPair']['public'].$signed['public'].$signed['signature'].$data[7]['public'].$data[7]['signature'].$data[9]['public'].$data[11]['public'],true);
+        $classic=$this->digest([],$hash)->child('digest');
+        $remote=new BinaryNode('iq',['type'=>'result'],[new BinaryNode('digest',[],[
+            ...$classic->content,new BinaryNode('pq_last_resort_key',[],[$keyId(7)]),new BinaryNode('pq_list',[],[$keyId(11),$keyId(9)]),
+        ])]);
+        $service=$this->passive(static fn():BinaryNode=>$remote);
+        self::assertTrue($service->validateDigest()['valid']);
+        $this->store->removeKyberPreKey(9);
+        self::assertSame('missing_local_prekey',$service->validateDigest()['reason']);
     }
     public function testDigest404RecoveryAndMalformedDigestDoesNotReupload():void
     {

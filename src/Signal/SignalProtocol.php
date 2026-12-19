@@ -142,6 +142,13 @@ final class SignalProtocol
         if ($type !== 'msg' && $type !== 'pkmsg') throw new \InvalidArgumentException('Unsupported Signal message type: '.$type);
         // Parse before entering the write transaction; no input can mutate state here.
         $parsed = $type === 'pkmsg' ? SignalCodec::readPreKeyMessage($ciphertext) : SignalCodec::readMessage($ciphertext);
+        if ($type === 'pkmsg') {
+            $base=SignalState::rawPublicKey($parsed['baseKey']);
+            $prime="\xed".str_repeat("\xff",30)."\x7f";
+            if (strcmp(strrev($base),strrev($prime))>=0) {
+                throw new SignalDecryptionException('Non-canonical Signal base key',SignalDecryptionException::INVALID_KEY);
+            }
+        }
         if($postQuantum&&(Jid::parse($jid)->server!=='lid'||Jid::parse($jid)->device===99))throw new \InvalidArgumentException('PQXDH requires a regular LID device');
         if($type==='pkmsg'&&$parsed['kyberPreKeyId']!==null&&!$postQuantum)throw new SignalDecryptionException('Kyber prekey requires the post-quantum session scope',SignalDecryptionException::INVALID_MESSAGE);
         return $this->store->transaction(function() use ($jid,$type,$parsed,$postQuantum): string {

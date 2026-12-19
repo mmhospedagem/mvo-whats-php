@@ -233,7 +233,8 @@ final class MediaTransfer
         if (!empty($descriptor['mediaKey'])) throw new \InvalidArgumentException('Encrypted media requires downloadMedia');
         if (!is_string($descriptor['fileSha256'] ?? null) || strlen($descriptor['fileSha256'])!==32) throw new \InvalidArgumentException('Newsletter media requires a SHA256 hash');
         $url=$descriptor['url'] ?? null;
-        if (!is_string($url) && is_string($descriptor['directPath'] ?? null)) { $this->validateDirectPath($descriptor['directPath']); $url=str_starts_with($descriptor['directPath'],'https://') ? $descriptor['directPath'] : 'https://mmg.whatsapp.net'.$descriptor['directPath']; }
+        // A forwarded sticker can keep the encrypted source URL alongside its public channel path.
+        if (is_string($descriptor['directPath'] ?? null)) { $this->validateDirectPath($descriptor['directPath']); $url=str_starts_with($descriptor['directPath'],'https://') ? $descriptor['directPath'] : 'https://mmg.whatsapp.net'.$descriptor['directPath']; }
         if (!is_string($url)) throw new \InvalidArgumentException('Missing newsletter media URL');
         $reply=$this->request('GET',$url,'',$this->maxBytes);
         if ($reply['status']<200 || $reply['status']>=300) throw new \RuntimeException('Newsletter download failed with HTTP '.$reply['status']);

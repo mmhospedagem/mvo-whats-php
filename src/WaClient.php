@@ -51,6 +51,7 @@ final class WaClient
     private bool $reconnectRequested = false;
     private bool $postLoginPending = false;
     private bool $loginReceived = false;
+    private bool $ownPresenceAvailable = false;
     private bool $queryInFlight = false;
     private float $lastPing = 0;
     private ?float $reconnectAt = null;
@@ -386,7 +387,7 @@ final class WaClient
             fn(string $to,string|array $content):array=>$this->connectionOperation($generation,fn():array=>$this->sendMessage($to,$content)),
             fn():AppStateService=>$this->connectionOperation($generation,static fn():AppStateService=>$appState??throw new \LogicException('Wait for authenticated login before synchronizing chats')),
             fn(string $to,string|array $content,array $recipients,array $options=[]):array=>$this->connectionOperation($generation,static fn():array=>$messages->sendBroadcast($to,$content,$recipients,$options)),
-            static function(string $name)use($credentials,$save):void { $next=$credentials();$next['meDisplayName']=$name;$save($next); },
+            static function(string $name)use($credentials,$save):void {$save([...$credentials(),'meDisplayName'=>$name]);},
             fn(string $to,string|array $content,array $options=[]):array=>$this->connectionOperation($generation,static fn():array=>$messages->sendBotPrompt($to,$content,$options)),
             fn(array $content):array=>$this->connectionOperation($generation,static fn():array=>($media??throw new \LogicException('WhatsApp is not connected'))->prepareNewsletter($content)),
             fn(string|array $source):string=>$this->connectionBusinessUpload($generation,$media,$source,'product-catalog-image')['url'],
@@ -405,6 +406,7 @@ final class WaClient
                 $next['meUsername'] = $username;
                 $save($next);
             },
+            fn():bool=>$this->ownPresenceAvailable,
         );
         $services->configurePrivacyTokens($messages->privacyTokens());
         $services->configureGroupStatusPublishing(
@@ -745,6 +747,13 @@ final class WaClient
     /** @param array<string,mixed> $content
      * @return array<string,mixed> */
     public function prepareNewsletterMedia(array $content):array { return ($this->mediaTransfer ?? throw new \LogicException('WhatsApp is not connected'))->prepareNewsletter($content); }
+    /** @param resource|string|array<string,mixed> $source Local path, bytes array or readable stream.
+     * @return array{url:string,directPath:string,fileSha256:string,fileLength:int} */
+    public function uploadNewsletterMedia(mixed $source,string $type):array
+    {
+        $transfer=$this->mediaTransfer??throw new \LogicException('WhatsApp is not connected');
+        return $transfer->uploadNewsletter(\MVO\Media\MediaSource::read($source,$transfer->maxBytes()),$type);
+    }
     /** @param array<string,mixed> $message */
     public function downloadNewsletterMedia(array $message,?string $destination=null):string { return ($this->mediaTransfer ?? throw new \LogicException('WhatsApp is not connected'))->downloadNewsletter($message,$destination); }
 
@@ -900,6 +909,9 @@ final class WaClient
         $this->assertConnection($generation);
         $session->sendNode($node);
         $this->assertConnection($generation);
+        if ($node->tag==='presence' && !isset($node->attrs['to']) && in_array($node->attrs['type']??'available',['available','unavailable'],true)) {
+            $this->ownPresenceAvailable=($node->attrs['type']??'available')==='available';
+        }
     }
 
     /**
@@ -1234,7 +1246,11 @@ final class WaClient
     /** @param array<string,mixed> $payload */
     private function appStateEvent(string $event,array $payload):void {
         $generation=$this->connectionGeneration;
-        if($event==='appstate_mutation' && $this->messages!==null){$action=AppStateSchema::parse($payload);if(($action['schema']??'')==='NctSaltSync')$this->messages->privacyTokens()->handleNctSaltSync(($action['operation']??'')==='remove'?null:($action['salt']??null));}
+        if($event==='appstate_mutation' && $this->messages!==null){
+            $action=AppStateSchema::parse($payload);
+            if(($action['schema']??'')==='NctSaltSync')$this->messages->privacyTokens()->handleNctSaltSync(($action['operation']??'')==='remove'?null:($action['salt']??null));
+            if(($action['schema']??'')==='SettingPushName'&&($action['operation']??'')!=='remove'&&is_string($action['name']??null))$this->applyOwnPushName($generation,$action['name']);
+        }
         if ($event==='appstate_keys') {$now=$this->now();$this->assertConnection($generation);$this->nextAppStateSyncAt=min($this->nextAppStateSyncAt,$now+0.5);}
         if ($event==='appstate_missing_keys' && ($payload['keyIds'] ?? [])!==[]) {
             $ids=[]; foreach ($payload['keyIds'] as $id) if (is_string($id) && $id!=='') $ids[]=['keyId'=>$id];
@@ -1242,6 +1258,13 @@ final class WaClient
         }
         if ($event==='appstate_key_share_requested' && is_string($payload['to'] ?? null) && is_array($payload['message']['protocolMessage'] ?? null)) $this->queuePeerProtocol($payload['to'],$payload['message']['protocolMessage']);
         $this->emit($event,$payload);
+    }
+    private function applyOwnPushName(int $generation,string $name):void
+    {
+        $this->assertConnection($generation);
+        if (($this->credentials['meDisplayName']??null)===$name) return;
+        $this->save([...$this->credentials,'meDisplayName'=>$name]);
+        if ($this->isConnected()) $this->presence()->send($this->ownPresenceAvailable?'available':'unavailable');
     }
     /** @param array<string,mixed> $protocol */
     private function queuePeerProtocol(string $to,array $protocol):void {
@@ -1650,6 +1673,7 @@ final class WaClient
         ++$this->businessFormsGeneration;$this->businessFormsService=null;$this->businessAgentService=null;
         $this->stateStore=null; $this->appState=null; $this->appStateData=null; $this->modernState=null; $this->channelScheduler=null; $this->messageScheduler=null; $this->historyFeaturesService=null; $this->galaxyResponseService=null; $this->publicationBatchService=null; $this->services=null; $this->mediaTransfer=null;
         $this->usernameSession = null;
+        $this->ownPresenceAvailable = false;
         $this->mobile=null; $this->mobileInitialized=false;
         $this->newsletterInbox=null;
         $this->abprops=null;$this->maintenancePending=false;
