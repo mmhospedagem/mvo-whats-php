@@ -27,6 +27,10 @@ final class InteractiveStanzaTest extends TestCase
             ['interactiveMessage'=>['nativeFlowMessage'=>['buttons'=>[['name'=>'cta_url'],['name'=>'cta_call']]]]],
             ['device_fanout'=>'false'], [$biz],
         ];
+        yield 'copy button in a set keeps the shared envelope'=>[
+            ['interactiveMessage'=>['nativeFlowMessage'=>['buttons'=>[['name'=>'cta_copy'],['name'=>'cta_url']]]]],
+            ['device_fanout'=>'false'], [$biz],
+        ];
         yield 'empty native flow still has companion'=>[
             ['interactiveMessage'=>['nativeFlowMessage'=>[]]], ['device_fanout'=>'false'], [$biz],
         ];
@@ -137,6 +141,25 @@ final class InteractiveStanzaTest extends TestCase
             'buttons'=>[['name'=>'quick_reply'],['name'=>'payment_info']],
         ]]],self::NOW);
         self::assertSame('mixed',$built['nodes'][0]->child('interactive')?->child('native_flow')?->attrs['name']);
+    }
+
+    public function testStandaloneCopyHasThirdPartyDecisionMetadata(): void
+    {
+        $body = ['interactiveMessage'=>['nativeFlowMessage'=>['messageVersion'=>1,'buttons'=>[['name'=>'cta_copy']]]]];
+        $built = InteractiveStanza::build($body,self::NOW);
+        self::assertSame([],$built['attrs']);
+        self::assertCount(1,$built['nodes']);
+        $biz = $built['nodes'][0];
+        self::assertSame('biz',$biz->tag);
+        self::assertSame((string)self::NOW,$biz->attrs['privacy_mode_ts']);
+        self::assertSame(['v'=>'9','name'=>'mixed'],$biz->child('interactive')?->child('native_flow')?->attrs);
+        $quality = $biz->child('quality_control');
+        self::assertSame('third_party',$quality?->attrs['source_type']);
+        self::assertMatchesRegularExpression('/^[0-9a-f]{40}$/D',$quality?->attrs['decision_id'] ?? '');
+        self::assertSame('df',$quality?->child('decision_source')?->attrs['value']);
+        $wrapped = InteractiveStanza::build(['ephemeralMessage'=>['message'=>$body]],self::NOW);
+        self::assertSame(['v'=>'9','name'=>'mixed'],$wrapped['nodes'][0]->child('interactive')?->child('native_flow')?->attrs);
+        self::assertNotSame($quality?->attrs['decision_id'],$wrapped['nodes'][0]->child('quality_control')?->attrs['decision_id']);
     }
 
     public function testOrdinaryMessagesProduceNoCompanionsOrFanoutChanges(): void

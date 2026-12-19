@@ -43,6 +43,15 @@ final class InteractiveStanza
             $biz = new BinaryNode('biz', [], [new BinaryNode('interactive', ['type'=>'native_flow','v'=>'1'], [
                 new BinaryNode('native_flow', ['name'=>'location_request_message']),
             ])]);
+        } elseif ($firstButtonName === 'cta_copy' && is_array($nativeFlow['buttons'] ?? null) && count($nativeFlow['buttons']) === 1) {
+            // Linked-device native flows use the mixed envelope with third-party decision metadata.
+            unset($attrs['device_fanout']);
+            $biz = new BinaryNode('biz', $businessAttrs, [
+                self::flow('9', 'mixed'),
+                new BinaryNode('quality_control', ['decision_id'=>bin2hex(random_bytes(20)), 'source_type'=>'third_party'], [
+                    new BinaryNode('decision_source', ['value'=>'df']),
+                ]),
+            ]);
         } elseif (is_array($nativeFlow) && $firstButtonName === 'galaxy_message') {
             $metadata=self::businessFormMetadata($nativeFlow);
             // Initial native Business fanout does not force the legacy interactive override.
